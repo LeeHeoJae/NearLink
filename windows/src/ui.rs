@@ -7,6 +7,7 @@ use crate::{
     model::{Model, Peer, Shared, State, notice_balloon},
     theme::{self, Theme},
     tray::Artwork,
+    update,
 };
 use std::{
     cell::RefCell,
@@ -34,6 +35,9 @@ const WAKE: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
 const SHOW: u32 = WM_APP + 3;
 const REDRAW: u32 = WM_APP + 4;
+const UPDATE: u32 = WM_APP + 5;
+/// Host timer that repeats the automatic update check once a day.
+const UPDATE_TIMER: usize = 3;
 const ADD: usize = 100;
 const RETRY: usize = 101;
 const STOP: usize = 102;
@@ -53,6 +57,8 @@ const INPUT: usize = 210;
 const ALERTS: usize = 211;
 const FULL: usize = 212;
 const STARTUP: usize = 213;
+const UPDATES: usize = 214;
+const CHECK_NOW: usize = 215;
 // STATIC control's documented SS_CENTER style (winuser.h).
 const SS_CENTER: u32 = 1;
 
@@ -197,6 +203,11 @@ struct App {
     rows: Vec<u64>,
     dpi: u32,
     callback: *const RefCell<App>,
+    /// Newest released version when it is newer than this build.
+    update_found: Option<String>,
+    update_busy: bool,
+    update_manual: bool,
+    update_result: Arc<Mutex<Option<Result<String, String>>>>,
 }
 
 pub fn run() -> Result<(), String> {
@@ -305,6 +316,10 @@ pub fn run() -> Result<(), String> {
             rows: vec![],
             dpi: 96,
             callback: std::ptr::null(),
+            update_found: None,
+            update_busy: false,
+            update_manual: false,
+            update_result: Arc::new(Mutex::new(None)),
         }));
         let pointer = app.as_ref() as *const RefCell<App>;
         app.borrow_mut().callback = pointer;
@@ -325,6 +340,11 @@ pub fn run() -> Result<(), String> {
             .collect();
         for address in addresses.into_iter().filter(|_| !preview) {
             app.borrow_mut().engine.start(address, false);
+        }
+        if !preview {
+            let mut state = app.borrow_mut();
+            SetTimer(Some(state.host), UPDATE_TIMER, 24 * 60 * 60 * 1000, None);
+            state.auto_check_updates();
         }
         if std::env::args().any(|a| a == "--quick-view") {
             app.borrow_mut().show_quick().map_err(|e| e.to_string())?;
@@ -431,7 +451,7 @@ unsafe extern "system" fn window_proc(
     };
     // Ignore synchronous control/paint messages before borrowing application state.
     match message {
-        WAKE | SHOW | TRAY | WM_COMMAND | WM_NOTIFY | WM_CLOSE | WM_SIZE | WM_TIMER
+        WAKE | SHOW | UPDATE | TRAY | WM_COMMAND | WM_NOTIFY | WM_CLOSE | WM_SIZE | WM_TIMER
         | WM_DPICHANGED | WM_GETMINMAXINFO | WM_ENDSESSION | WM_ERASEBKGND | WM_CTLCOLORSTATIC
         | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN | WM_SETTINGCHANGE
         | WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_CONTEXTMENU | WM_ACTIVATE => {}
@@ -491,6 +511,14 @@ unsafe extern "system" fn window_proc(
         }
         SHOW => {
             let _ = app.show_main();
+            LRESULT(0)
+        }
+        UPDATE => {
+            app.update_finished();
+            LRESULT(0)
+        }
+        WM_TIMER if hwnd == app.host && wparam.0 == UPDATE_TIMER => {
+            app.auto_check_updates();
             LRESULT(0)
         }
         WM_TIMER if hwnd == app.host => {
@@ -606,6 +634,8 @@ unsafe extern "system" fn window_proc(
                 }
             } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                 app.tray_menu();
+            } else if event == NIN_BALLOONUSERCLICK && app.update_found.is_some() {
+                app.open_update_page();
             }
             LRESULT(0)
         }
@@ -1150,7 +1180,7 @@ impl App {
         let item = |id| GetDlgItem(Some(dialog.hwnd), id).unwrap_or_default();
         let height = match dialog.kind {
             Kind::Add => 450,
-            Kind::Settings => 300,
+            Kind::Settings => 340,
             Kind::Alias(_) => 270,
         };
         self.fit_window(dialog.hwnd, 600, height);
@@ -1176,8 +1206,10 @@ impl App {
                 self.place(item(301), 288, 58, 277, 26);
                 self.place(item(FULL as i32), 20, 94, 400, 28);
                 self.place(item(STARTUP as i32), 20, 134, 510, 28);
-                self.place(item(SAVE as i32), 350, 202, 100, 34);
-                self.place(item(CANCEL as i32), 465, 202, 100, 34);
+                self.place(item(UPDATES as i32), 20, 174, 380, 28);
+                self.place(item(CHECK_NOW as i32), 410, 171, 155, 34);
+                self.place(item(SAVE as i32), 350, 242, 100, 34);
+                self.place(item(CANCEL as i32), 465, 242, 100, 34);
             }
         }
     }
@@ -1692,6 +1724,7 @@ impl App {
                 }
                 SAVE | 1 => self.save_dialog(),
                 LIST if notification as u32 == LBN_SELCHANGE => self.refresh_dialog(),
+                CHECK_NOW => self.start_update_check(true),
                 _ => {}
             }
             return;
@@ -1746,7 +1779,11 @@ impl App {
             Kind::Alias(_) => t("Device nickname"),
             Kind::Settings => t("Settings"),
         };
-        let height = if matches!(kind, Kind::Add) { 450 } else { 300 };
+        let height = match kind {
+            Kind::Add => 450,
+            Kind::Settings => 340,
+            Kind::Alias(_) => 300,
+        };
         let hwnd = match CreateWindowExW(
             WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT,
             CLASS,
@@ -1875,8 +1912,18 @@ impl App {
                 );
                 self.place(startup, 20, 134, 510, 28);
                 set_checked(startup, startup_enabled());
-                self.place(self.button(hwnd, t("&Save"), SAVE), 350, 202, 100, 34);
-                self.place(self.button(hwnd, t("Cancel"), CANCEL), 465, 202, 100, 34);
+                let updates = self.control(
+                    hwnd,
+                    w!("BUTTON"),
+                    t("Check for &updates automatically"),
+                    WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+                    UPDATES,
+                );
+                self.place(updates, 20, 174, 380, 28);
+                set_checked(updates, settings.check_updates);
+                self.place(self.button(hwnd, t("Check &now"), CHECK_NOW), 410, 171, 155, 34);
+                self.place(self.button(hwnd, t("&Save"), SAVE), 350, 242, 100, 34);
+                self.place(self.button(hwnd, t("Cancel"), CANCEL), 465, 242, 100, 34);
             }
         }
         let scan = matches!(kind, Kind::Add);
@@ -2081,6 +2128,8 @@ impl App {
                 settings.full_notifications =
                     checked(GetDlgItem(Some(dialog.hwnd), FULL as i32).unwrap_or_default());
                 settings.low_threshold = threshold;
+                settings.check_updates =
+                    checked(GetDlgItem(Some(dialog.hwnd), UPDATES as i32).unwrap_or_default());
                 let startup =
                     checked(GetDlgItem(Some(dialog.hwnd), STARTUP as i32).unwrap_or_default());
                 if !self.preview
@@ -2261,13 +2310,84 @@ impl App {
         let notices: Vec<_> = self.model.lock().unwrap().notices.drain(..).collect();
         // A balloon may be suppressed by Windows notification settings or Focus Assist.
         if let Some((title, message)) = notice_balloon(&notices) {
-            let mut data = self.tray_data();
-            data.uFlags = NIF_INFO;
-            data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
-            copy_wide(&mut data.szInfoTitle, &title);
-            copy_wide(&mut data.szInfo, &message);
-            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+            self.balloon(&title, &message);
         }
+    }
+    unsafe fn balloon(&self, title: &str, message: &str) {
+        let mut data = self.tray_data();
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+        copy_wide(&mut data.szInfoTitle, title);
+        copy_wide(&mut data.szInfo, message);
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+    unsafe fn auto_check_updates(&mut self) {
+        if !self.preview && self.model.lock().unwrap().settings.check_updates {
+            self.start_update_check(false);
+        }
+    }
+    unsafe fn start_update_check(&mut self, manual: bool) {
+        if self.preview || self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_manual = manual;
+        let slot = self.update_result.clone();
+        let host = self.host.0 as isize;
+        std::thread::spawn(move || {
+            let result = update::fetch_latest();
+            *slot.lock().unwrap() = Some(result);
+            let _ = PostMessageW(Some(HWND(host as *mut _)), UPDATE, WPARAM(0), LPARAM(0));
+        });
+    }
+    unsafe fn update_finished(&mut self) {
+        self.update_busy = false;
+        let Some(result) = self.update_result.lock().unwrap().take() else {
+            return;
+        };
+        let manual = std::mem::take(&mut self.update_manual);
+        match result {
+            Ok(latest) if update::is_newer(&latest, update::CURRENT) => {
+                let announce = manual || self.update_found.as_deref() != Some(&latest);
+                if announce {
+                    self.balloon(
+                        t("NearLink · Update available"),
+                        &tf(
+                            "Version {0} is available. Select this message to open the download page.",
+                            &[&latest],
+                        ),
+                    );
+                }
+                self.update_found = Some(latest);
+            }
+            Ok(_) => {
+                self.update_found = None;
+                if manual {
+                    self.balloon(
+                        t("NearLink · No updates"),
+                        &tf("You're using the latest version ({0}).", &[&update::CURRENT]),
+                    );
+                }
+            }
+            Err(message) => {
+                if manual {
+                    self.balloon(t("NearLink · Update check failed"), &message);
+                }
+            }
+        }
+    }
+    unsafe fn open_update_page(&self) {
+        let Some(url) = self.update_found.as_deref().and_then(update::release_url) else {
+            return;
+        };
+        ShellExecuteW(
+            Some(self.host),
+            w!("open"),
+            PCWSTR(wide(&url).as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
     }
     unsafe fn tray_menu(&mut self) {
         let Ok(menu) = CreatePopupMenu() else {
@@ -2327,6 +2447,16 @@ impl App {
         let _ = AppendMenuW(menu, MF_STRING, 1, pw("&Open Device Battery"));
         let _ = AppendMenuW(menu, MF_STRING, 2, pw("&Add device"));
         let _ = AppendMenuW(menu, MF_STRING, 4, pw("&Settings"));
+        match &self.update_found {
+            Some(version) => {
+                let label = tf("&Update available: {0}…", &[version]);
+                let _ = AppendMenuW(menu, MF_STRING, 5, PCWSTR(wide(&label).as_ptr()));
+            }
+            None => {
+                let flags = if self.update_busy { MF_STRING | MF_DISABLED } else { MF_STRING };
+                let _ = AppendMenuW(menu, flags, 6, pw("Check for &updates"));
+            }
+        }
         let _ = AppendMenuW(menu, MF_STRING, 3, pw("E&xit"));
         let mut point = POINT::default();
         let _ = GetCursorPos(&mut point);
@@ -2372,6 +2502,8 @@ impl App {
                 let _ = self.show_main();
                 self.open_dialog(Kind::Settings);
             }
+            5 => self.open_update_page(),
+            6 => self.start_update_check(true),
             _ => {}
         }
     }

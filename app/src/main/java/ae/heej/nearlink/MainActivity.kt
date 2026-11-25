@@ -70,6 +70,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         BridgeStatus.initialize(this)
         PeerAlerts.load(this)
+        UpdateChecker.initialize(this)
+        // A rotation recreates the activity; only a fresh launch looks for an update.
+        if (savedInstanceState == null) UpdateChecker.checkIfDue(this)
         pendingAction = savedInstanceState?.getString("pending_action")?.let { Action.valueOf(it) }
         pendingPeer = savedInstanceState?.getString("pending_peer")
         setupRequested = savedInstanceState?.getBoolean("setup_requested") ?: false
@@ -78,6 +81,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val status by BridgeStatus.state.collectAsState()
             val alertSettings by PeerAlerts.settings.collectAsState()
+            val update by UpdateChecker.state.collectAsState()
             LaunchedEffect(status.preparationState) {
                 if (status.preparationState == PreparationState.ACCEPTED) recommendBatteryExemption()
             }
@@ -100,7 +104,7 @@ class MainActivity : ComponentActivity() {
                 ?: pairing.message?.let { Notice(it, isError = !pairing.busy, action = null, dismissible = !pairing.busy) }
             BridgeTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    BridgeScreen(status, notice, pairing.busy, setupRequested, batteryRestricted, alertSettings, BridgeActions(
+                    BridgeScreen(status, notice, pairing.busy, setupRequested, batteryRestricted, alertSettings, update, BridgeActions(
                         onSend = ::requestSend,
                         onConnect = ::requestConnect,
                         onAdd = { ensurePermissions(Action.ADD) },
@@ -115,6 +119,10 @@ class MainActivity : ComponentActivity() {
                         onNoticeAction = ::runNoticeAction,
                         onBatterySettings = ::requestBatteryExemption,
                         onAlertSettings = { PeerAlerts.save(this, it) },
+                        onUpdateOpen = ::openUpdatePage,
+                        onUpdateDismiss = { UpdateChecker.dismiss(this) },
+                        onUpdateCheck = { UpdateChecker.check(this) },
+                        onUpdateAuto = { UpdateChecker.setAutoCheck(this, it) },
                     ))
                 }
                 peers?.let { devices ->
@@ -345,6 +353,15 @@ class MainActivity : ComponentActivity() {
             getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
         preferences.edit().putBoolean("shown", true).apply()
         showBatteryRecommendation = true
+    }
+
+    private fun openUpdatePage() {
+        val url = UpdateChecker.state.value.available?.let(::releaseUrl) ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (_: Exception) {
+            show(getString(R.string.update_page_failed))
+        }
     }
 
     private fun requestBatteryExemption() {

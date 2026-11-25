@@ -57,6 +57,8 @@ pub struct Settings {
     pub full_notifications: bool,
     /// None keeps the neutral app icon; Some shows a chosen peer's fresh level.
     pub tray_peer: Option<u64>,
+    /// Look for a newer release on GitHub at start-up and once a day.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +70,7 @@ impl Default for Settings {
             low_threshold: 20,
             full_notifications: true,
             tray_peer: None,
+            check_updates: true,
         }
     }
 }

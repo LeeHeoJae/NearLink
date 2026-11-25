@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -46,11 +47,15 @@ internal class BridgeActions(
     val onNoticeAction: (NoticeAction) -> Unit,
     val onBatterySettings: () -> Unit,
     val onAlertSettings: (PeerAlertSettings) -> Unit,
+    val onUpdateOpen: () -> Unit,
+    val onUpdateDismiss: () -> Unit,
+    val onUpdateCheck: () -> Unit,
+    val onUpdateAuto: (Boolean) -> Unit,
 )
 
 @Composable
 internal fun BridgeScreen(status: BridgeSnapshot, notice: Notice?, pairing: Boolean, setupRequested: Boolean,
-    batteryRestricted: Boolean, alertSettings: PeerAlertSettings, actions: BridgeActions) {
+    batteryRestricted: Boolean, alertSettings: PeerAlertSettings, update: UpdateState, actions: BridgeActions) {
     val managed = status.hasCompletedSetup() && !setupRequested
     var showAddOptions by rememberSaveable { mutableStateOf(false) }
     var confirmStopAll by rememberSaveable { mutableStateOf(false) }
@@ -70,10 +75,11 @@ internal fun BridgeScreen(status: BridgeSnapshot, notice: Notice?, pairing: Bool
                         horizontalArrangement = Arrangement.spacedBy(BridgeDesign.gap)) {
                         Column(Modifier.width(BridgeDesign.sidePanelWidth).fillMaxHeight().verticalScroll(rememberScrollState())) {
                             PageHeader(managed = true, expanded = true)
+                            UpdateBanner(update, actions)
                             notice?.let { NoticeCard(it, actions) }
                             ManagedControls(status, pairing, batteryRestricted, { showAddOptions = true }, actions)
                             Spacer(Modifier.height(BridgeDesign.gap))
-                            ManagedSettings(status, alertSettings, actions) { confirmStopAll = true }
+                            ManagedSettings(status, alertSettings, update, actions) { confirmStopAll = true }
                             Spacer(Modifier.height(24.dp))
                         }
                         Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
@@ -86,12 +92,13 @@ internal fun BridgeScreen(status: BridgeSnapshot, notice: Notice?, pairing: Bool
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
                         .padding(horizontal = BridgeDesign.pageInset)) {
                         PageHeader(managed, expanded)
-                        notice?.let { NoticeCard(it, actions) }
+                        UpdateBanner(update, actions)
+                            notice?.let { NoticeCard(it, actions) }
                         if (managed) {
                             ManagedControls(status, pairing, batteryRestricted, { showAddOptions = true }, actions)
                             Spacer(Modifier.height(BridgeDesign.gap))
                             ManagedPeers(status, now, actions)
-                            ManagedSettings(status, alertSettings, actions) { confirmStopAll = true }
+                            ManagedSettings(status, alertSettings, update, actions) { confirmStopAll = true }
                         } else {
                             if (setupRequested && status.hasCompletedSetup()) {
                                 TextButton(onClick = actions.onDismissSetup, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.back_to_battery)) }
@@ -191,8 +198,8 @@ private fun ManagedPeers(status: BridgeSnapshot, now: Long, actions: BridgeActio
 }
 
 @Composable
-private fun ManagedSettings(status: BridgeSnapshot, alertSettings: PeerAlertSettings, actions: BridgeActions,
-    onStopAll: () -> Unit) {
+private fun ManagedSettings(status: BridgeSnapshot, alertSettings: PeerAlertSettings, update: UpdateState,
+    actions: BridgeActions, onStopAll: () -> Unit) {
     Group {
         TextButton(onClick = onStopAll, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.stop_all_connections)) }
@@ -200,7 +207,65 @@ private fun ManagedSettings(status: BridgeSnapshot, alertSettings: PeerAlertSett
     Spacer(Modifier.height(BridgeDesign.gap))
     AlertSettingsGroup(alertSettings, actions.onAlertSettings)
     Spacer(Modifier.height(BridgeDesign.gap))
+    UpdateGroup(update, actions)
+    Spacer(Modifier.height(BridgeDesign.gap))
     HistoryGroup(status)
+}
+
+/** Shown on every screen while a newer release is known, until the user dismisses that version. */
+@Composable
+private fun UpdateBanner(update: UpdateState, actions: BridgeActions) {
+    val version = update.available ?: return
+    if (update.dismissed) return
+    Surface(shape = BridgeDesign.groupShape, color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        modifier = Modifier.fillMaxWidth().padding(bottom = BridgeDesign.gap)) {
+        Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 8.dp)) {
+            Text(stringResource(R.string.update_available_title, version), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(R.string.update_available_body), style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = actions.onUpdateDismiss, modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) { Text(stringResource(R.string.later)) }
+                TextButton(onClick = actions.onUpdateOpen, modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) {
+                    Text(stringResource(R.string.update_download), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateGroup(update: UpdateState, actions: BridgeActions) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val installed = LocalContext.current.let { context ->
+        remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    }
+    Group {
+        Disclosure(stringResource(R.string.update_section), expanded, { expanded = !expanded })
+        if (expanded) Column(Modifier.padding(horizontal = BridgeDesign.groupInset).padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SettingSwitch(stringResource(R.string.update_auto_title), stringResource(R.string.update_auto_desc),
+                update.autoCheck, actions.onUpdateAuto)
+            val status = when {
+                update.checking -> stringResource(R.string.update_checking)
+                update.available != null -> stringResource(R.string.update_available_title, update.available)
+                update.outcome == UpdateOutcome.UP_TO_DATE -> stringResource(R.string.update_up_to_date, installed)
+                update.outcome == UpdateOutcome.FAILED -> stringResource(R.string.update_failed)
+                else -> null
+            }
+            status?.let { StatusText(it, error = update.outcome == UpdateOutcome.FAILED) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (update.available != null) {
+                    TextButton(onClick = actions.onUpdateOpen, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.update_download)) }
+                }
+                TextButton(onClick = actions.onUpdateCheck, enabled = !update.checking, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.update_check_now))
+                }
+            }
+        }
+    }
 }
 
 @Composable

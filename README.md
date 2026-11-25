@@ -24,6 +24,13 @@ The Android app and the Windows tray app follow the system language. English is 
 
 To add a language, see [Adding a language](#adding-a-language).
 
+## Update check
+
+Both apps look for a newer version on [GitHub Releases](https://github.com/LeeHeoJae/NearLink/releases) when they start and then once a day. This is the only network access the apps make: they read the latest release tag and send nothing about you or your devices. Nothing is downloaded or installed automatically. When a newer version exists, the app tells you and opens the release page, where you download it yourself.
+
+- Android: a banner appears on the main screen. You can turn the check off or run it at once under **Updates** at the bottom of the screen. This is why the app asks for the Internet permission.
+- Windows: a balloon appears near the tray icon and the tray menu shows **Update available**. Turn the check off or run it at once in **Settings**, or choose **Check for updates** in the tray menu.
+
 ## Requirements
 
 - Two or more Android 8.0 (API 26) or later devices that support BLE

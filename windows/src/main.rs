@@ -8,6 +8,7 @@ mod protocol;
 mod theme;
 mod tray;
 mod ui;
+mod update;
 
 fn main() {
     if let Err(error) = ui::run() {

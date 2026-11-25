@@ -56,7 +56,7 @@ The app follows the Windows display language: Korean when it is Korean, English 
 
 ## Settings location
 
-`%LOCALAPPDATA%\NearLink\settings.json` stores device identifiers, names and nicknames, whether receiving is enabled, and alert settings. A temporary file is written and synced, then replaced atomically. A file that can't be read is not overwritten and an error is shown. Nothing is sent to an external server.
+`%LOCALAPPDATA%\NearLink\settings.json` stores device identifiers, names and nicknames, whether receiving is enabled, and alert settings. A temporary file is written and synced, then replaced atomically. A file that can't be read is not overwritten and an error is shown. Your settings and device data are not sent to any server. The only network request is the [update check](../README.md#update-check), which reads the latest release tag from GitHub; turn it off in Settings. It also stores whether that check is enabled.
 
 For development checks, `nearlink.exe --data-dir <folder>` uses a separate profile. Only one instance runs per profile, and a second launch opens the existing management window.
 

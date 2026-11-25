@@ -111,6 +111,17 @@ pub fn pw(key: &'static str) -> PCWSTR {
 }
 
 pub const KO: &[(&str, &str)] = &[
+    ("The update server sent an unexpected response.", "업데이트 서버가 예상하지 못한 응답을 보냈어요."),
+    ("Couldn't check for updates. Check your internet connection.", "업데이트를 확인하지 못했어요. 인터넷 연결을 확인해 주세요."),
+    ("NearLink · Update available", "NearLink · 업데이트 있음"),
+    ("Version {0} is available. Select this message to open the download page.", "{0} 버전이 나왔어요. 이 메시지를 선택하면 다운로드 페이지가 열려요."),
+    ("NearLink · No updates", "NearLink · 업데이트 없음"),
+    ("You're using the latest version ({0}).", "최신 버전({0})을 사용하고 있어요."),
+    ("NearLink · Update check failed", "NearLink · 업데이트 확인 실패"),
+    ("&Update available: {0}…", "업데이트 있음: {0}…(&U)"),
+    ("Check for &updates", "업데이트 확인(&U)"),
+    ("Check for &updates automatically", "업데이트를 자동으로 확인(&U)"),
+    ("Check &now", "지금 확인(&N)"),
     ("Pairing was canceled.", "페어링을 취소했어요."),
     ("Pairing confirmation timed out. Check the request on both devices.", "페어링 확인 시간이 지났어요. 양쪽 기기의 요청을 확인해 주세요."),
     ("The pairing request was rejected.", "페어링 요청이 거절됐어요."),
@@ -266,6 +277,7 @@ mod tests {
         include_str!("theme.rs"),
         include_str!("tray.rs"),
         include_str!("ui.rs"),
+        include_str!("update.rs"),
     ];
 
     fn unescape(raw: &str) -> String {

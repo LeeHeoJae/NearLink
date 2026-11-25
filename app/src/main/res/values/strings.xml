@@ -203,4 +203,15 @@
         <item quantity="one">Waiting for %1$d device to connect.</item>
         <item quantity="other">Waiting for %1$d devices to connect.</item>
     </plurals>
+    <string name="update_available_title">Version %1$s is available</string>
+    <string name="update_available_body">Open the download page to get the latest version.</string>
+    <string name="update_download">Download</string>
+    <string name="update_section">Updates</string>
+    <string name="update_auto_title">Check for updates automatically</string>
+    <string name="update_auto_desc">Checks GitHub once a day for a newer version. Nothing is installed without you.</string>
+    <string name="update_check_now">Check now</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_up_to_date">You\'re using the latest version (%1$s).</string>
+    <string name="update_failed">Couldn\'t check for updates. Check your internet connection.</string>
+    <string name="update_page_failed">Couldn\'t open the download page.</string>
 </resources>
