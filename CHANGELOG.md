@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to NearLink are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- Update check for the Android and Windows apps. They read the latest GitHub release at start-up and once a day, tell you when a newer version exists and open its release page. Nothing is downloaded or installed automatically, and the check can be turned off. The Android app now requests the Internet permission for this.
+- English as the default language for the Android and Windows apps, alongside Korean.
+- Two-pane layout and wide device cards on tablets.
+- Device management (nicknames, removing stopped devices) and low battery and fully charged alerts.
+- Windows tray app that receives the battery of Android devices.
+- Release build with code shrinking and signing driven by a local `keystore.properties`.
+- CI that runs the Android unit tests and lint and the Windows tests, clippy and release build.
+
+### Changed
+
+- Initial reconnect attempts use the balanced BLE scan mode.
+- Korean UI messages use the polite 해요 style.
+
+## [0.2.0]
+
+- Multiple peer connections, in-app device adding with CompanionDeviceManager and
+  charging state exchange.
+
+## [0.1.0]
+
+- First prototype that shows another device's battery in the default Samsung battery widget.
