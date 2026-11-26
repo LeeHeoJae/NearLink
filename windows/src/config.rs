@@ -57,6 +57,8 @@ pub struct Settings {
     pub full_notifications: bool,
     /// None keeps the neutral app icon; Some shows a chosen peer's fresh level.
     pub tray_peer: Option<u64>,
+    /// Show the lowest fresh level across all peers; takes effect only when `tray_peer` is None.
+    pub tray_lowest: bool,
     /// Look for a newer release on GitHub at start-up and once a day.
     pub check_updates: bool,
 }
@@ -70,6 +72,7 @@ impl Default for Settings {
             low_threshold: 20,
             full_notifications: true,
             tray_peer: None,
+            tray_lowest: false,
             check_updates: true,
         }
     }
@@ -146,7 +149,9 @@ mod tests {
         save(&root, &settings).unwrap();
         let mut changed = load(&root).unwrap();
         assert_eq!(changed.tray_peer, None);
+        assert!(!changed.tray_lowest);
         changed.tray_peer = Some(7);
+        changed.tray_lowest = true;
         changed.peers.push(SavedPeer {
             address: 7,
             name: "휴대폰".into(),
@@ -159,6 +164,7 @@ mod tests {
         assert_eq!(load(&root).unwrap().peers[0].label(), "업무용");
         assert!(!load(&root).unwrap().peers[0].enabled);
         assert_eq!(load(&root).unwrap().tray_peer, Some(7));
+        assert!(load(&root).unwrap().tray_lowest);
         changed.peers.push(changed.peers[0].clone());
         save(&root, &changed).unwrap();
         assert!(load(&root).is_err());

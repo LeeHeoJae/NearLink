@@ -2266,11 +2266,11 @@ impl App {
     }
     unsafe fn current_tray_artwork(&self) -> Artwork {
         let model = self.model.lock().unwrap();
-        let level = model
-            .settings
-            .tray_peer
-            .and_then(|address| model.peers.get(&address))
-            .and_then(crate::tray::live_level);
+        let level = match model.settings.tray_peer {
+            Some(address) => model.peers.get(&address).and_then(crate::tray::live_level),
+            None if model.settings.tray_lowest => crate::tray::lowest_level(model.peers.values()),
+            None => None,
+        };
         Artwork::current(theme::tray_color(&self.theme), level)
     }
     unsafe fn tray_freshness_timer(&self, artwork: Artwork) {
@@ -2397,24 +2397,28 @@ impl App {
         let addresses: Vec<_> = model.peers.keys().copied().collect();
         if let Ok(display) = CreatePopupMenu() {
             let _ = AppendMenuW(display, MF_STRING, 1000, pw("Battery outline (default)"));
+            let _ = AppendMenuW(display, MF_STRING, 1001, pw("Show lowest battery level"));
             for (index, peer) in model.peers.values().enumerate() {
                 let label = tf("Show {0} level as number", &[&peer.saved.label().replace('&', "&&")]);
                 let _ = AppendMenuW(
                     display,
                     MF_STRING,
-                    1001 + index,
+                    1002 + index,
                     PCWSTR(wide(&label).as_ptr()),
                 );
             }
-            let selected = model
-                .settings
-                .tray_peer
-                .and_then(|address| addresses.iter().position(|value| *value == address))
-                .map_or(1000, |index| 1001 + index as u32);
+            let selected = match model.settings.tray_peer {
+                Some(address) => addresses
+                    .iter()
+                    .position(|value| *value == address)
+                    .map_or(1000, |index| 1002 + index as u32),
+                None if model.settings.tray_lowest => 1001,
+                None => 1000,
+            };
             let _ = CheckMenuRadioItem(
                 display,
                 1000,
-                1000 + addresses.len() as u32,
+                1001 + addresses.len() as u32,
                 selected,
                 MF_BYCOMMAND.0,
             );
@@ -2474,12 +2478,12 @@ impl App {
         let _ = PostMessageW(Some(self.host), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
         match selected {
-            1000..=1016 => {
+            1000..=1017 => {
                 let mut settings = self.model.lock().unwrap().settings.clone();
-                settings.tray_peer = if selected == 1000 {
-                    None
-                } else {
-                    addresses.get(selected as usize - 1001).copied()
+                settings.tray_lowest = selected == 1001;
+                settings.tray_peer = match selected {
+                    1000 | 1001 => None,
+                    _ => addresses.get(selected as usize - 1002).copied(),
                 };
                 if let Err(error) = self.persist(&settings) {
                     fatal(&error);

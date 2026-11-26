@@ -223,6 +223,7 @@ pub const KO: &[(&str, &str)] = &[
     ("Enter a number from 1 to 90 for the low battery threshold.", "부족 알림 기준은 1~90 사이의 숫자를 입력해 주세요."),
     ("Remove device", "기기 제거"),
     ("Battery outline (default)", "배터리 윤곽선 (기본)"),
+    ("Show lowest battery level", "가장 낮은 배터리 잔량 표시"),
     ("&Tray icon", "트레이 표시(&T)"),
     ("No connected devices", "연결한 기기가 없어요"),
     ("&Open Device Battery", "기기 배터리 열기(&O)"),

@@ -18,11 +18,35 @@ pub fn live_level(peer: &Peer) -> Option<u8> {
     }
 }
 
+/// The lowest level among peers that currently have a fresh, displayable number.
+pub fn lowest_level<'a>(peers: impl IntoIterator<Item = &'a Peer>) -> Option<u8> {
+    peers.into_iter().filter_map(live_level).min()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::SavedPeer;
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn lowest_level_ignores_peers_without_a_live_number() {
+        let live = |address, level, state| {
+            let mut peer = Peer::new(SavedPeer::new(address, "Phone".into(), false));
+            peer.level = Some(level);
+            peer.state = state;
+            peer.updated = Some(SystemTime::now());
+            peer
+        };
+        assert_eq!(lowest_level([]), None);
+        let peers = [
+            live(1, 73, State::Connected),
+            live(2, 42, State::Connected),
+            live(3, 5, State::Retrying),
+        ];
+        assert_eq!(lowest_level(&peers), Some(42));
+        assert_eq!(lowest_level(&peers[2..]), None);
+    }
 
     #[test]
     fn numbers_require_a_fresh_connected_enabled_peer() {
