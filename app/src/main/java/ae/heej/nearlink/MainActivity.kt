@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val status by BridgeStatus.state.collectAsState()
             val alertSettings by PeerAlerts.settings.collectAsState()
+            val peerAlertSettings by PeerAlerts.overrides.collectAsState()
             val update by UpdateChecker.state.collectAsState()
             LaunchedEffect(status.preparationState) {
                 if (status.preparationState == PreparationState.ACCEPTED) recommendBatteryExemption()
@@ -104,7 +105,7 @@ class MainActivity : ComponentActivity() {
                 ?: pairing.message?.let { Notice(it, isError = !pairing.busy, action = null, dismissible = !pairing.busy) }
             BridgeTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    BridgeScreen(status, notice, pairing.busy, setupRequested, batteryRestricted, alertSettings, update, BridgeActions(
+                    BridgeScreen(status, notice, pairing.busy, setupRequested, batteryRestricted, alertSettings, peerAlertSettings, update, BridgeActions(
                         onSend = ::requestSend,
                         onConnect = ::requestConnect,
                         onAdd = { ensurePermissions(Action.ADD) },
@@ -119,6 +120,7 @@ class MainActivity : ComponentActivity() {
                         onNoticeAction = ::runNoticeAction,
                         onBatterySettings = ::requestBatteryExemption,
                         onAlertSettings = { PeerAlerts.save(this, it) },
+                        onPeerAlertSettings = { address, settings -> PeerAlerts.saveFor(this, address, settings) },
                         onUpdateOpen = ::openUpdatePage,
                         onUpdateDismiss = { UpdateChecker.dismiss(this) },
                         onUpdateCheck = { UpdateChecker.check(this) },

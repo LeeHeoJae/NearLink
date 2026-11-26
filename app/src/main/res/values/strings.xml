@@ -131,7 +131,11 @@
     <string name="stop_connection_first">Stop the connection first</string>
     <string name="nickname">Nickname</string>
     <string name="nickname_hint">Shown only in this app. Leave it empty to use the Bluetooth name. The name in the Samsung widget doesn\'t change.</string>
-    <string name="alerts_title">Battery alerts</string>
+    <string name="alerts_title">Default battery alerts</string>
+    <string name="peer_alerts_menu">Battery alerts</string>
+    <string name="peer_alerts_title">Battery alerts · %1$s</string>
+    <string name="peer_alerts_use_default">Use default alerts</string>
+    <string name="peer_alerts_use_default_desc">Follows the default battery alert settings.</string>
     <string name="alert_low_title">Low battery alert</string>
     <string name="alert_low_desc">Notifies you once when the device isn\'t charging.</string>
     <string name="alert_low_threshold_desc">Low battery alert threshold</string>

@@ -131,7 +131,11 @@
     <string name="stop_connection_first">먼저 연결을 중지해 주세요</string>
     <string name="nickname">별명</string>
     <string name="nickname_hint">이 앱에서만 표시돼요. 비워 두면 블루투스 이름을 사용하며, 삼성 위젯의 이름은 바뀌지 않아요.</string>
-    <string name="alerts_title">배터리 알림</string>
+    <string name="alerts_title">기본 배터리 알림</string>
+    <string name="peer_alerts_menu">배터리 알림</string>
+    <string name="peer_alerts_title">배터리 알림 · %1$s</string>
+    <string name="peer_alerts_use_default">기본 알림 사용</string>
+    <string name="peer_alerts_use_default_desc">기본 배터리 알림 설정을 따라요.</string>
     <string name="alert_low_title">배터리 부족 알림</string>
     <string name="alert_low_desc">충전 중이 아닐 때 한 번 알려요.</string>
     <string name="alert_low_threshold_desc">배터리 부족 알림 기준</string>

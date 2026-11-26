@@ -31,9 +31,23 @@ internal class AlertLatch {
     }
 }
 
+/** Stores one device's own settings as "low,threshold,full" (for example "1,20,0"). */
+internal fun PeerAlertSettings.encode() = "${if (low) 1 else 0},$threshold,${if (full) 1 else 0}"
+
+internal fun decodePeerAlertSettings(text: String?): PeerAlertSettings? {
+    val parts = text?.split(',') ?: return null
+    if (parts.size != 3) return null
+    val threshold = parts[1].toIntOrNull() ?: return null
+    return PeerAlertSettings(parts[0] == "1", threshold.coerceIn(5, 50), parts[2] == "1")
+}
+
 object PeerAlerts {
     private val mutable = MutableStateFlow(PeerAlertSettings())
+    /** Defaults for every device that has no settings of its own. */
     val settings = mutable.asStateFlow()
+    private val overridesMutable = MutableStateFlow<Map<String, PeerAlertSettings>>(emptyMap())
+    /** Devices that deviate from the defaults, by peer id. */
+    val overrides = overridesMutable.asStateFlow()
     private val latches = mutableMapOf<String, AlertLatch>()
     private var loaded = false
 
@@ -44,6 +58,10 @@ object PeerAlerts {
         val store = prefs(context)
         mutable.value = PeerAlertSettings(store.getBoolean("low", true),
             store.getInt("threshold", 20).coerceIn(5, 50), store.getBoolean("full", true))
+        overridesMutable.value = store.all.mapNotNull { (key, value) ->
+            if (!key.startsWith(PEER_PREFIX)) return@mapNotNull null
+            decodePeerAlertSettings(value as? String)?.let { key.removePrefix(PEER_PREFIX) to it }
+        }.toMap()
         loaded = true
     }
 
@@ -53,9 +71,18 @@ object PeerAlerts {
         mutable.value = next
     }
 
+    /** Gives one device its own settings, or returns it to the defaults when [value] is null. */
+    @Synchronized fun saveFor(context: Context, peerId: String, value: PeerAlertSettings?) {
+        load(context)
+        val next = value?.copy(threshold = value.threshold.coerceIn(5, 50))
+        prefs(context).edit { if (next == null) remove(PEER_PREFIX + peerId) else putString(PEER_PREFIX + peerId, next.encode()) }
+        overridesMutable.value = if (next == null) overridesMutable.value - peerId else overridesMutable.value + (peerId to next)
+    }
+
     @Synchronized fun onReading(context: Context, peerId: String, name: String, level: Int, charging: Boolean?) {
         load(context)
-        val alert = latches.getOrPut(peerId) { AlertLatch() }.update(level, charging, mutable.value) ?: return
+        val effective = overridesMutable.value[peerId] ?: mutable.value
+        val alert = latches.getOrPut(peerId) { AlertLatch() }.update(level, charging, effective) ?: return
         val text = when (alert) {
             PeerAlert.LOW -> context.getString(R.string.alert_low, level)
             PeerAlert.FULL -> context.getString(R.string.alert_full)
@@ -63,5 +90,10 @@ object PeerAlerts {
         Notifications.alert(context, peerId, name.ifBlank { context.getString(R.string.selected_device) }, text)
     }
 
-    @Synchronized fun forget(peerId: String) { latches.remove(peerId) }
+    @Synchronized fun forget(context: Context, peerId: String) {
+        latches.remove(peerId)
+        saveFor(context, peerId, null)
+    }
+
+    private const val PEER_PREFIX = "peer."
 }

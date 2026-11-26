@@ -220,7 +220,7 @@ object BridgeStatus {
         }
         val status = app.getSharedPreferences("bridge_status", Context.MODE_PRIVATE)
         if (status.getString("peer_id", null).equals(peerId, ignoreCase = true)) status.edit { clear() }
-        PeerAlerts.forget(peerId)
+        PeerAlerts.forget(context, peerId)
         mutable.update { it.withoutPeer(peerId) }
     }
 

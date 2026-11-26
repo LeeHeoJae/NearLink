@@ -32,6 +32,23 @@ class PeerAlertsTest {
         assertNull(latch.update(10, false, settings))
     }
 
+    @Test fun deviceSettingsRoundTripAndRejectMalformedText() {
+        val own = PeerAlertSettings(low = false, threshold = 35, full = true)
+        assertEquals(own, decodePeerAlertSettings(own.encode()))
+        assertEquals(PeerAlertSettings(true, 50, false), decodePeerAlertSettings("1,99,0"))
+        assertNull(decodePeerAlertSettings(null))
+        assertNull(decodePeerAlertSettings("1,20"))
+        assertNull(decodePeerAlertSettings("1,abc,1"))
+    }
+
+    @Test fun eachDeviceUsesItsOwnSettings() {
+        val strict = settings.copy(threshold = 40)
+        val a = AlertLatch()
+        val b = AlertLatch()
+        assertEquals(PeerAlert.LOW, a.update(35, false, strict))
+        assertNull(b.update(35, false, settings))
+    }
+
     @Test fun receiverSummaryListsConnectedDevicesOnly() {
         val snapshot = BridgeSnapshot(peers = mapOf(
             "a" to PeerSnapshot("a", "태블릿", ReceiveState.CONNECTED, lastReading = LastReading("a", "태블릿", 40, 1)),

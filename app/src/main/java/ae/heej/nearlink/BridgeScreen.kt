@@ -2,6 +2,7 @@ package ae.heej.nearlink
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -47,14 +48,28 @@ internal class BridgeActions(
     val onNoticeAction: (NoticeAction) -> Unit,
     val onBatterySettings: () -> Unit,
     val onAlertSettings: (PeerAlertSettings) -> Unit,
+    /** Null returns the device to the default alert settings. */
+    val onPeerAlertSettings: (String, PeerAlertSettings?) -> Unit,
     val onUpdateOpen: () -> Unit,
     val onUpdateDismiss: () -> Unit,
     val onUpdateCheck: () -> Unit,
     val onUpdateAuto: (Boolean) -> Unit,
 )
 
+/** Per-device alert settings, by peer id. A device that isn't listed follows the defaults. */
+private val LocalPeerAlerts = compositionLocalOf<Map<String, PeerAlertSettings>> { emptyMap() }
+
 @Composable
 internal fun BridgeScreen(status: BridgeSnapshot, notice: Notice?, pairing: Boolean, setupRequested: Boolean,
+    batteryRestricted: Boolean, alertSettings: PeerAlertSettings, peerAlertSettings: Map<String, PeerAlertSettings>,
+    update: UpdateState, actions: BridgeActions) {
+    CompositionLocalProvider(LocalPeerAlerts provides peerAlertSettings) {
+        BridgeContent(status, notice, pairing, setupRequested, batteryRestricted, alertSettings, update, actions)
+    }
+}
+
+@Composable
+private fun BridgeContent(status: BridgeSnapshot, notice: Notice?, pairing: Boolean, setupRequested: Boolean,
     batteryRestricted: Boolean, alertSettings: PeerAlertSettings, update: UpdateState, actions: BridgeActions) {
     val managed = status.hasCompletedSetup() && !setupRequested
     var showAddOptions by rememberSaveable { mutableStateOf(false) }
@@ -424,6 +439,7 @@ private fun PeerList(status: BridgeSnapshot, now: Long, actions: BridgeActions) 
 private fun PeerItem(peer: PeerSnapshot, now: Long, actions: BridgeActions, wide: Boolean) {
     var renaming by rememberSaveable { mutableStateOf(false) }
     var forgetting by rememberSaveable { mutableStateOf(false) }
+    var alerting by rememberSaveable { mutableStateOf(false) }
     val reading = if (peer.sendOnly) null else peer.lastReading
     val canReconnect = peer.receiveState == ReceiveState.STOPPED || peer.receiveState == ReceiveState.ERROR
     val canStop = peer.receiveState != ReceiveState.STOPPED
@@ -453,7 +469,7 @@ private fun PeerItem(peer: PeerSnapshot, now: Long, actions: BridgeActions, wide
                         modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.reconnect)) }
                     if (canStop) TextButton(onClick = { actions.onStopPeer(peer.peerId) }, modifier = Modifier.heightIn(min = 48.dp),
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.stop_connection)) }
-                    DeviceMenu(peer, Modifier, fill = false, onRename = { renaming = true }, onForget = { forgetting = true })
+                    DeviceMenu(peer, Modifier, fill = false, onRename = { renaming = true }, onAlerts = { alerting = true }, onForget = { forgetting = true })
                 }
             } else {
                 if (canReconnect) {
@@ -464,12 +480,14 @@ private fun PeerItem(peer: PeerSnapshot, now: Long, actions: BridgeActions, wide
                         TextButton(onClick = { actions.onStopPeer(peer.peerId) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.stop_connection)) }
                     }
-                    DeviceMenu(peer, Modifier.weight(1f), fill = true, onRename = { renaming = true }, onForget = { forgetting = true })
+                    DeviceMenu(peer, Modifier.weight(1f), fill = true, onRename = { renaming = true }, onAlerts = { alerting = true }, onForget = { forgetting = true })
                 }
             }
         }
     }
     if (renaming) RenameDialog(peer, onDismiss = { renaming = false }, onSave = { actions.onRename(peer.peerId, it); renaming = false })
+    if (alerting) PeerAlertDialog(peer, LocalPeerAlerts.current[peer.peerId], onDismiss = { alerting = false },
+        onSave = { actions.onPeerAlertSettings(peer.peerId, it); alerting = false })
     if (forgetting) {
         AlertDialog(onDismissRequest = { forgetting = false }, title = { Text(stringResource(R.string.forget_title)) },
             text = { Text(stringResource(R.string.forget_body, peer.displayText().asString())) },
@@ -503,7 +521,8 @@ private fun ReadingDetails(peer: PeerSnapshot, reading: LastReading, now: Long) 
 }
 
 @Composable
-private fun DeviceMenu(peer: PeerSnapshot, modifier: Modifier, fill: Boolean, onRename: () -> Unit, onForget: () -> Unit) {
+private fun DeviceMenu(peer: PeerSnapshot, modifier: Modifier, fill: Boolean, onRename: () -> Unit, onAlerts: () -> Unit,
+    onForget: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val stateText = stringResource(if (menu) R.string.state_expanded else R.string.state_collapsed)
     Box(modifier) {
@@ -511,11 +530,16 @@ private fun DeviceMenu(peer: PeerSnapshot, modifier: Modifier, fill: Boolean, on
             .semantics { stateDescription = stateText }) { Text(stringResource(R.string.device_settings)) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
             shape = BridgeDesign.controlShape, containerColor = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp, shadowElevation = 8.dp) {
+            tonalElevation = 0.dp, shadowElevation = 2.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
             DropdownMenuItem(text = { Text(stringResource(R.string.change_nickname), style = MaterialTheme.typography.bodyLarge) },
                 modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 onClick = { menu = false; onRename() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.peer_alerts_menu), style = MaterialTheme.typography.bodyLarge) },
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                onClick = { menu = false; onAlerts() })
             val canForget = peer.receiveState == ReceiveState.STOPPED
             DropdownMenuItem(
                 text = {
@@ -545,6 +569,42 @@ private fun RenameDialog(peer: PeerSnapshot, onDismiss: () -> Unit, onSave: (Str
             }
         },
         confirmButton = { TextButton(onClick = { onSave(text) }) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
+}
+
+/** Edits one device's alerts. Saving with "use defaults" on passes null, which clears the device's own settings. */
+@Composable
+private fun PeerAlertDialog(peer: PeerSnapshot, own: PeerAlertSettings?, onDismiss: () -> Unit,
+    onSave: (PeerAlertSettings?) -> Unit) {
+    val defaults by PeerAlerts.settings.collectAsState()
+    var useDefault by rememberSaveable { mutableStateOf(own == null) }
+    val start = own ?: defaults
+    var low by rememberSaveable { mutableStateOf(start.low) }
+    var threshold by rememberSaveable { mutableFloatStateOf(start.threshold.toFloat()) }
+    var full by rememberSaveable { mutableStateOf(start.full) }
+    val thresholdLabel = stringResource(R.string.alert_low_threshold_desc)
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.peer_alerts_title, peer.displayText().asString())) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingSwitch(stringResource(R.string.peer_alerts_use_default), stringResource(R.string.peer_alerts_use_default_desc),
+                    useDefault) { useDefault = it }
+                if (!useDefault) {
+                    SettingSwitch(stringResource(R.string.alert_low_title), stringResource(R.string.alert_low_desc), low) { low = it }
+                    if (low) {
+                        Text(stringResource(R.string.threshold_at_or_below, threshold.roundToInt()), style = MaterialTheme.typography.bodyLarge)
+                        Slider(value = threshold, onValueChange = { threshold = it }, valueRange = 5f..50f, steps = 8,
+                            modifier = Modifier.semantics { contentDescription = thresholdLabel })
+                    }
+                    SettingSwitch(stringResource(R.string.alert_full_title), stringResource(R.string.alert_full_desc), full) { full = it }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(if (useDefault) null else PeerAlertSettings(low, threshold.roundToInt(), full))
+            }) { Text(stringResource(R.string.save)) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
