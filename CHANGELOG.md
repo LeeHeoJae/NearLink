@@ -7,7 +7,7 @@ All notable changes to NearLink are listed here. The format follows
 
 ### Added
 
-- Windows tray icon option "Show lowest battery level", which shows the lowest fresh level across all devices as a number. Pinning a single device is still available.
+- Windows tray icon option "Show lowest battery level", which shows the lowest fresh level across all devices as a number. Pinning a single device is still available. The choice is also in Settings under "Tray icon", not only in the tray menu.
 - Per-device battery alerts in the Android app. Each device can follow the default alert settings or use its own low battery threshold and fully charged alert, from the device's settings menu.
 - Update check for the Android and Windows apps. They read the latest GitHub release at start-up and once a day, tell you when a newer version exists and open its release page. Nothing is downloaded or installed automatically, and the check can be turned off. The Android app now requests the Internet permission for this.
 - English as the default language for the Android and Windows apps, alongside Korean.

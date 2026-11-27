@@ -59,6 +59,10 @@ const FULL: usize = 212;
 const STARTUP: usize = 213;
 const UPDATES: usize = 214;
 const CHECK_NOW: usize = 215;
+const TRAY_ICON: usize = 216;
+/// Item data of the tray icon choices that are not a specific device.
+const TRAY_OUTLINE: isize = 0;
+const TRAY_LOWEST: isize = -1;
 // STATIC control's documented SS_CENTER style (winuser.h).
 const SS_CENTER: u32 = 1;
 
@@ -180,6 +184,7 @@ struct App {
     quick: HWND,
     quick_list: HWND,
     quick_closed: Option<std::time::Instant>,
+    tray_double_click: Option<std::time::Instant>,
     info: HWND,
     font: HFONT,
     heading: HFONT,
@@ -293,6 +298,7 @@ pub fn run() -> Result<(), String> {
             quick: HWND::default(),
             quick_list: HWND::default(),
             quick_closed: None,
+            tray_double_click: None,
             info: HWND::default(),
             font: HFONT::default(),
             heading: HFONT::default(),
@@ -622,14 +628,21 @@ unsafe extern "system" fn window_proc(
         }
         TRAY => {
             let event = lparam.0 as u32 & 0xffff;
-            if event == WM_LBUTTONUP || event == NIN_SELECT || event == (NIN_SELECT | 1) {
+            if event == WM_LBUTTONDBLCLK {
+                app.tray_double_click = Some(std::time::Instant::now());
+                let _ = app.show_main();
+            } else if event == WM_LBUTTONUP || event == NIN_SELECT || event == (NIN_SELECT | 1) {
                 // Clicking the icon while the flyout is open first deactivates (closes) it;
                 // treat that click as a toggle instead of reopening it.
                 let just_closed = app
                     .quick_closed
                     .take()
                     .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(700));
-                if !just_closed {
+                // The release that ends a double-click must not reopen the flyout over the app.
+                let just_double_clicked = app
+                    .tray_double_click
+                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500));
+                if !just_closed && !just_double_clicked {
                     let _ = app.show_quick();
                 }
             } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
@@ -1180,7 +1193,7 @@ impl App {
         let item = |id| GetDlgItem(Some(dialog.hwnd), id).unwrap_or_default();
         let height = match dialog.kind {
             Kind::Add => 450,
-            Kind::Settings => 340,
+            Kind::Settings => 390,
             Kind::Alias(_) => 270,
         };
         self.fit_window(dialog.hwnd, 600, height);
@@ -1208,8 +1221,10 @@ impl App {
                 self.place(item(STARTUP as i32), 20, 134, 510, 28);
                 self.place(item(UPDATES as i32), 20, 174, 380, 28);
                 self.place(item(CHECK_NOW as i32), 410, 171, 155, 34);
-                self.place(item(SAVE as i32), 350, 242, 100, 34);
-                self.place(item(CANCEL as i32), 465, 242, 100, 34);
+                self.place(item(302), 20, 222, 150, 24);
+                self.place(item(TRAY_ICON as i32), 180, 218, 385, 200);
+                self.place(item(SAVE as i32), 350, 292, 100, 34);
+                self.place(item(CANCEL as i32), 465, 292, 100, 34);
             }
         }
     }
@@ -1781,7 +1796,7 @@ impl App {
         };
         let height = match kind {
             Kind::Add => 450,
-            Kind::Settings => 340,
+            Kind::Settings => 390,
             Kind::Alias(_) => 300,
         };
         let hwnd = match CreateWindowExW(
@@ -1868,7 +1883,8 @@ impl App {
             Kind::Settings => {
                 self.place(info, 20, 16, 545, 24);
                 let _ = SetWindowTextW(info, pw("Notifications and startup"));
-                let settings = &self.model.lock().unwrap().settings;
+                let model = self.model.lock().unwrap();
+                let settings = &model.settings;
                 let alerts = self.control(
                     hwnd,
                     w!("BUTTON"),
@@ -1922,8 +1938,45 @@ impl App {
                 self.place(updates, 20, 174, 380, 28);
                 set_checked(updates, settings.check_updates);
                 self.place(self.button(hwnd, t("Check &now"), CHECK_NOW), 410, 171, 155, 34);
-                self.place(self.button(hwnd, t("&Save"), SAVE), 350, 242, 100, 34);
-                self.place(self.button(hwnd, t("Cancel"), CANCEL), 465, 242, 100, 34);
+                // The label precedes the drop-down so its mnemonic focuses the drop-down.
+                let label =
+                    self.control(hwnd, w!("STATIC"), t("&Tray icon"), WINDOW_STYLE::default(), 302);
+                self.place(label, 20, 222, 150, 24);
+                let tray = self.control(
+                    hwnd,
+                    w!("COMBOBOX"),
+                    "",
+                    WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
+                    TRAY_ICON,
+                );
+                self.place(tray, 180, 218, 385, 200);
+                if self.theme.dark && !self.theme.contrast {
+                    let _ = SetWindowTheme(tray, w!("DarkMode_CFD"), None);
+                }
+                let mut choices = vec![
+                    (t("Battery outline (default)").to_string(), TRAY_OUTLINE),
+                    (t("Show lowest battery level").to_string(), TRAY_LOWEST),
+                ];
+                for (address, peer) in &model.peers {
+                    let label = tf("Show {0} level as number", &[&peer.saved.label()]);
+                    choices.push((label, *address as isize));
+                }
+                let current = match settings.tray_peer {
+                    Some(address) => address as isize,
+                    None if settings.tray_lowest => TRAY_LOWEST,
+                    None => TRAY_OUTLINE,
+                };
+                let mut selected = 0;
+                for (index, (label, data)) in choices.iter().enumerate() {
+                    send(tray, CB_ADDSTRING, WPARAM(0), LPARAM(wide(label).as_ptr() as isize));
+                    send(tray, CB_SETITEMDATA, WPARAM(index), LPARAM(*data));
+                    if *data == current {
+                        selected = index;
+                    }
+                }
+                send(tray, CB_SETCURSEL, WPARAM(selected), LPARAM(0));
+                self.place(self.button(hwnd, t("&Save"), SAVE), 350, 292, 100, 34);
+                self.place(self.button(hwnd, t("Cancel"), CANCEL), 465, 292, 100, 34);
             }
         }
         let scan = matches!(kind, Kind::Add);
@@ -2130,6 +2183,13 @@ impl App {
                 settings.low_threshold = threshold;
                 settings.check_updates =
                     checked(GetDlgItem(Some(dialog.hwnd), UPDATES as i32).unwrap_or_default());
+                let tray = GetDlgItem(Some(dialog.hwnd), TRAY_ICON as i32).unwrap_or_default();
+                let index = send(tray, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0;
+                if index >= 0 {
+                    let data = send(tray, CB_GETITEMDATA, WPARAM(index as usize), LPARAM(0)).0;
+                    settings.tray_lowest = data == TRAY_LOWEST;
+                    settings.tray_peer = (data > 0).then_some(data as u64);
+                }
                 let startup =
                     checked(GetDlgItem(Some(dialog.hwnd), STARTUP as i32).unwrap_or_default());
                 if !self.preview
