@@ -530,7 +530,7 @@ private fun DeviceMenu(peer: PeerSnapshot, modifier: Modifier, fill: Boolean, on
             .semantics { stateDescription = stateText }) { Text(stringResource(R.string.device_settings)) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
             shape = BridgeDesign.controlShape, containerColor = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp, shadowElevation = 2.dp,
+            tonalElevation = 0.dp, shadowElevation = 0.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
             DropdownMenuItem(text = { Text(stringResource(R.string.change_nickname), style = MaterialTheme.typography.bodyLarge) },
                 modifier = Modifier.heightIn(min = 48.dp),
