@@ -42,7 +42,7 @@ class BatteryService : Service() {
     private var statusCharacteristic: BluetoothGattCharacteristic? = null
     private val subscribed = mutableSetOf<Pair<BluetoothDevice, UUID>>()
     private val handler = Handler(Looper.getMainLooper())
-    private val notifications = linkedMapOf<Pair<BluetoothDevice, UUID>, ByteArray>()
+    private val notifications = NotificationQueue<BluetoothDevice>()
     private var notifying: BluetoothDevice? = null
     private var notificationDetails: String? = null
     // Session-local identifiers allow correlation without logging Bluetooth addresses.
@@ -278,7 +278,7 @@ class BatteryService : Service() {
                 synchronized(subscribed) { subscribed.removeAll { it.first == device } }
                 handler.post {
                     if (callbackGeneration != generation) return@post
-                    notifications.keys.removeAll { it.first == device }
+                    notifications.removePeer(device)
                     if (notifying == device) {
                         notifying = null
                         notificationDetails = null
@@ -449,16 +449,12 @@ class BatteryService : Service() {
             synchronized(subscribed) {
                 subscribed.removeAll { !isAuthorizedPeer(it.first) }
                 subscribed.forEach { key ->
-                    notifications[key] = if (key.second == LEVEL) byteArrayOf(battery.toByte()) else statusValue.copyOf()
+                    notifications.put(key, if (key.second == LEVEL) byteArrayOf(battery.toByte()) else statusValue.copyOf())
                 }
                 Log.i(TAG, "notification enqueue generation=$generation subscriptions=${subscribed.size} queued=${notifications.size}")
             }
             if (!notificationRetryPending) {
-                retryAfterPeer?.let { failed ->
-                    val delayed = notifications.filterKeys { it.first == failed }
-                    delayed.keys.forEach { notifications.remove(it) }
-                    notifications.putAll(delayed)
-                }
+                retryAfterPeer?.let { failed -> notifications.moveToBack(failed) }
                 retryAfterPeer = null
             }
             drainNotifications()
@@ -476,12 +472,10 @@ class BatteryService : Service() {
     private fun drainNotifications() {
         if (notifying != null || notificationRetryPending) return
         val activeServer = server ?: return
-        while (notifications.isNotEmpty()) {
-            val entry = notifications.entries.first()
-            val key = entry.key
-            val value = entry.value
-            notifications.remove(key)
-            if (!synchronized(subscribed) { key in subscribed } || !isAuthorizedPeer(key.first)) continue
+        while (true) {
+            val (key, value) = notifications.poll { next ->
+                synchronized(subscribed) { next in subscribed } && isAuthorizedPeer(next.first)
+            } ?: break
             val characteristic = (if (key.second == LEVEL) level else statusCharacteristic) ?: continue
             try {
                 notifying = key.first

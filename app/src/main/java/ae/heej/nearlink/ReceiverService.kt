@@ -136,9 +136,7 @@ class ReceiverService : Service() {
         private var activeOperation: Operation? = null
         private var sessionClient: SessionHandshake.Client? = null
         private var streamReady = false
-        private var lastLevel: Int? = null
-        private var charging: Boolean? = null
-        private var plugged: Boolean? = null
+        private val values = PeerValues()
         private var stopRequested = false
         private var recoveryRequested = false
         private var recoveryPausedUntil = 0L
@@ -203,9 +201,7 @@ class ReceiverService : Service() {
             activeOperation = null
             sessionClient = null
             streamReady = false
-            lastLevel = null
-            charging = null
-            plugged = null
+            values.clear()
         }
 
         private val scanTimeout = Runnable {
@@ -299,7 +295,7 @@ class ReceiverService : Service() {
                 val filter = ScanFilter.Builder().setDeviceAddress(peer.address).setServiceUuid(ParcelUuid(BAS)).build()
                 // Balanced is enough for a single address-filtered peer and keeps the radio duty cycle
                 // low; LOW_LATENCY made up over half of this app's scans and adds load on shared BLE scanning.
-                val mode = if (reconnectAttempts < 2) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER
+                val mode = if (ReconnectPolicy.balancedScan(reconnectAttempts)) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER
                 val settings = ScanSettings.Builder().setScanMode(mode).build()
                 scanning = true
                 activeScanner.startScan(listOf(filter), settings, scanCallback)
@@ -368,7 +364,7 @@ class ReceiverService : Service() {
             rediscoverPending = false
             try { failed?.disconnect(); failed?.close() }
             catch (e: SecurityException) { Log.e(TAG, "failed client cleanup denied", e) }
-            val delay = minOf(BleTimings.RECONNECT_MAX_MS, BleTimings.RECONNECT_BASE_MS shl minOf(reconnectAttempts++, 6))
+            val delay = ReconnectPolicy.delayMs(reconnectAttempts++)
             handler.postDelayed(reconnect, delay)
         }
 
@@ -517,35 +513,35 @@ class ReceiverService : Service() {
             if (service == null) { Log.e(TAG, "BAS missing"); scheduleReconnect(ui(R.string.recv_no_bas)); return }
             val level = service.getCharacteristic(LEVEL)
             if (level == null) { scheduleReconnect(ui(R.string.recv_no_level)); return }
-            lastLevel = null
-            charging = null
-            plugged = null
+            values.clear()
             operations.clear()
             streamReady = false
             val session = service.getCharacteristic(SESSION)
             sessionClient = session?.let {
                 SessionHandshake.Client(UUID.randomUUID().mostSignificantBits.let { id -> if (id == 0L) 1L else id })
             }
-            service.getCharacteristic(HANDSHAKE)?.let { operations.add(Operation(it, false, true)) }
-            if (session != null) {
-                operations.add(Operation(session, false, handshake = true, sessionStep = 1))
-                operations.add(Operation(session, false))
-            }
-            operations.add(Operation(level, false))
-            service.getCharacteristic(STATUS)?.let { operations.add(Operation(it, false)) }
-            for (uuid in listOf(LEVEL, STATUS)) {
-                service.getCharacteristic(uuid)?.let {
-                    if (it.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
-                        operations.add(Operation(it, true))
-                    }
+            val handshake = service.getCharacteristic(HANDSHAKE)
+            val status = service.getCharacteristic(STATUS)
+            fun notifies(characteristic: BluetoothGattCharacteristic?) = characteristic != null &&
+                characteristic.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+            val plan = setupPlan(handshake != null, session != null, status != null, notifies(level), notifies(status))
+            plan.mapNotNullTo(operations) { step ->
+                when (step) {
+                    SetupStep.JOIN -> handshake?.let { Operation(it, false, true) }
+                    SetupStep.SESSION_HELLO -> session?.let { Operation(it, false, handshake = true, sessionStep = 1) }
+                    SetupStep.SESSION_READ -> session?.let { Operation(it, false) }
+                    SetupStep.READ_LEVEL -> Operation(level, false)
+                    SetupStep.READ_STATUS -> status?.let { Operation(it, false) }
+                    SetupStep.SUBSCRIBE_LEVEL -> Operation(level, true)
+                    SetupStep.SUBSCRIBE_STATUS -> status?.let { Operation(it, true) }
+                    SetupStep.SESSION_ACK -> session?.let { Operation(it, false, handshake = true, sessionStep = 3) }
                 }
             }
-            if (session != null) operations.add(Operation(session, false, handshake = true, sessionStep = 3))
             runNextOperation(active)
         }
 
         private fun finishSetup() {
-            if (lastLevel == null || activeOperation != null || operations.isNotEmpty() || discovering || rediscoverPending) return
+            if (values.level == null || activeOperation != null || operations.isNotEmpty() || discovering || rediscoverPending) return
             if (sessionClient?.ready == false) return
             streamReady = true
             handler.removeCallbacks(operationTimeout)
@@ -651,29 +647,16 @@ class ReceiverService : Service() {
                 sessionClient?.notified()
                 if (!streamReady) finishSetup()
             }
-            Log.i(TAG, "value source=$source characteristic=$uuid value=${value.diagnosticValue()} accepted=$accepted level=$lastLevel charging=$charging plugged=$plugged")
+            Log.i(TAG, "value source=$source characteristic=$uuid value=${value.diagnosticValue()} accepted=$accepted level=${values.level} charging=${values.charging} plugged=${values.plugged}")
             return accepted
         }
 
         private fun acceptValue(uuid: UUID, value: ByteArray): Boolean {
-            when (uuid) {
-                LEVEL -> {
-                    val level = value.firstOrNull()?.toInt()?.and(255) ?: return false
-                    if (level !in 0..100) return false
-                    lastLevel = level
-                }
-                STATUS -> {
-                    val status = BatteryStatusCodec.decode(value) ?: return false
-                    status.level?.let { lastLevel = it }
-                    charging = status.charging
-                    plugged = status.plugged
-                }
-                else -> return false
-            }
-            val level = lastLevel ?: return true
+            if (!values.accept(uuid, value)) return false
+            val level = values.level ?: return true
             val peer = device ?: return false
             try {
-                BridgeStatus.recordReading(this@ReceiverService, peer.address, peerName, level, charging, plugged, connected = streamReady)
+                BridgeStatus.recordReading(this@ReceiverService, peer.address, peerName, level, values.charging, values.plugged, connected = streamReady)
                 reconnectAttempts = 0
             } catch (e: SecurityException) {
                 BridgeStatus.receivePeer(address, ReceiveState.ERROR, ui(R.string.recv_allow_nearby_reconnect))
