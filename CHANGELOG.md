@@ -21,6 +21,7 @@ All notable changes to NearLink are listed here. The format follows
 
 - Initial reconnect attempts use the balanced BLE scan mode.
 - Korean UI messages use the polite 해요 style.
+- Release builds of the Android app no longer write info logs, which included battery values. Collect diagnostics with a debug build.
 
 ## [0.2.0]
 
