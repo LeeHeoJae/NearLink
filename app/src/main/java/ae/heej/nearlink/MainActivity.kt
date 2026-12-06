@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
 /** A bonded device offered for an existing-pairing connection, with why it is listed where it is. */
 private data class BondedChoice(val device: BluetoothDevice, val name: String, val note: String?, val rank: Int)
 
-/** This is still a connection experiment; a requested start is not proof of a connection. */
+/** Starting a connection is only a request; the screen reflects what the services report back. */
 class MainActivity : ComponentActivity() {
     private var message by mutableStateOf<String?>(null)
     private var messageAction by mutableStateOf<NoticeAction?>(null)

@@ -28,6 +28,12 @@ import android.os.IBinder
 import android.os.ParcelUuid
 import android.util.Log
 import java.util.UUID
+import ae.heej.nearlink.BleIds.BAS
+import ae.heej.nearlink.BleIds.CCC
+import ae.heej.nearlink.BleIds.HANDSHAKE
+import ae.heej.nearlink.BleIds.LEVEL
+import ae.heej.nearlink.BleIds.SESSION
+import ae.heej.nearlink.BleIds.STATUS
 
 class BatteryService : Service() {
     private var server: BluetoothGattServer? = null
@@ -44,7 +50,6 @@ class BatteryService : Service() {
     private fun diagnosticPeer(device: BluetoothDevice): Int = synchronized(diagnosticPeers) {
         diagnosticPeers.getOrPut(device) { diagnosticPeers.size + 1 }
     }
-    private fun ByteArray?.diagnosticValue(): String = this?.joinToString(":") { "%02x".format(it.toInt() and 0xff) } ?: "null"
     private val notificationRecovery = NotificationRecovery()
     private var notificationRetryPending = false
     private var retryAfterPeer: BluetoothDevice? = null
@@ -83,7 +88,7 @@ class BatteryService : Service() {
 
     private fun renewLease() {
         leaseHandler.removeCallbacks(leaseExpired)
-        leaseHandler.postDelayed(leaseExpired, 120_000)
+        leaseHandler.postDelayed(leaseExpired, BleTimings.PEER_LEASE_MS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -92,10 +97,10 @@ class BatteryService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_PREPARE) {
-            readyUntil = android.os.SystemClock.elapsedRealtime() + 120_000
+            readyUntil = android.os.SystemClock.elapsedRealtime() + BleTimings.PREPARATION_WINDOW_MS
             BridgeStatus.preparation(PreparationState.OPEN, readyUntil)
             leaseHandler.removeCallbacks(preparationExpired)
-            leaseHandler.postDelayed(preparationExpired, 120_000)
+            leaseHandler.postDelayed(preparationExpired, BleTimings.PREPARATION_WINDOW_MS)
             renewLease()
         }
         return if (BridgeSession.savedPeer(this) != null) START_STICKY else START_NOT_STICKY
@@ -376,7 +381,7 @@ class BatteryService : Service() {
                                 Log.w(TAG, "could not remove peer connection", e)
                             }
                             if (BridgeSession.savedPeers(this@BatteryService).isEmpty()) stopSelf()
-                        }, 300)
+                        }, BleTimings.PEER_REMOVAL_DELAY_MS)
                     } else if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null)
                 } catch (e: SecurityException) { Log.e(TAG, "Handshake failed", e) }
             }
@@ -491,7 +496,7 @@ class BatteryService : Service() {
                 }
                 Log.i(TAG, "notification request generation=$generation $notificationDetails accepted=$accepted result=$requestResult queued=${notifications.size}")
                 if (accepted) {
-                    handler.postDelayed(notificationTimeout, 15_000)
+                    handler.postDelayed(notificationTimeout, BleTimings.NOTIFICATION_TIMEOUT_MS)
                     return
                 }
                 notifying = null
@@ -556,12 +561,6 @@ class BatteryService : Service() {
         const val ACTION_PREPARE = "ae.heej.nearlink.PREPARE"
         const val ACTION_STOP_ALL = "ae.heej.nearlink.STOP_ALL"
         private fun newSessionId(): Long = UUID.randomUUID().mostSignificantBits.let { if (it == 0L) 1L else it }
-        val SESSION: UUID = UUID.fromString("734b7302-53b1-4cf0-8d2e-d4b5c742b65b")
-        val HANDSHAKE: UUID = UUID.fromString("734b7301-53b1-4cf0-8d2e-d4b5c742b65b")
         private const val TAG = "BatteryBleProbe"
-        private val BAS = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
-        private val STATUS = UUID.fromString("00002bed-0000-1000-8000-00805f9b34fb")
-        private val LEVEL = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
-        private val CCC = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 }
