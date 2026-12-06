@@ -340,7 +340,7 @@ class BatteryService : Service() {
                             if (!current || BridgeSession.sendsOnlyTo(this@BatteryService, device.address) == receiveBattery) {
                                 BridgeSession.start(this@BatteryService, device.address, receiveBattery)
                             }
-                            if (!receiveBattery) BridgeStatus.sendOnly(this@BatteryService, device.address, device.name ?: "Windows PC")
+                            if (!receiveBattery) BridgeStatus.sendOnly(this@BatteryService, device.address, device.name ?: getString(R.string.windows_pc))
                             readyUntil = 0L
                             leaseHandler.removeCallbacks(preparationExpired)
                             BridgeStatus.preparation(PreparationState.ACCEPTED)

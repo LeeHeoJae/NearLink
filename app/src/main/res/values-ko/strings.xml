@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">NearLink</string>
+    <string name="windows_pc">Windows PC</string>
     <string name="prepare_to_connect">연결 준비</string>
     <string name="tile_subtitle_preparing">준비 중</string>
     <string name="close">닫기</string>

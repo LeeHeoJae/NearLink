@@ -64,7 +64,7 @@ object BridgeSession {
         }
         if (!receiveBattery) {
             val name = context.getSharedPreferences("bridge_peer_readings", Context.MODE_PRIVATE)
-                .getString("$normalized.name", null) ?: "Windows PC"
+                .getString("$normalized.name", null) ?: context.getString(R.string.windows_pc)
             BridgeStatus.sendOnly(context, normalized, name)
         }
     }

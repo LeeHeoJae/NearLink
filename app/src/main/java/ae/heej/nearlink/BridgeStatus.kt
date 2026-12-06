@@ -165,7 +165,7 @@ object BridgeStatus {
                 sendOnly = BridgeSession.sendsOnlyTo(context, address),
                 alias = histories.getString("$address.alias", null)))) }
             if (BridgeSession.contains(context, address) && BridgeSession.sendsOnlyTo(context, address)) {
-                sendOnly(context, address, histories.getString("$address.name", null) ?: "Windows PC")
+                sendOnly(context, address, histories.getString("$address.name", null) ?: context.getString(R.string.windows_pc))
             }
         }
         BridgeSession.stopNotice(context)?.let { notice -> mutable.update { it.copy(sendDetail = UiText.Raw(notice)) } }
