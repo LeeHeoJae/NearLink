@@ -4,10 +4,14 @@ import android.content.Context
 import androidx.core.content.edit
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 enum class UpdateOutcome { UP_TO_DATE, FAILED }
@@ -62,6 +66,7 @@ object UpdateChecker {
     private const val DAY_MS = 24L * 60 * 60 * 1000
     private const val MAX_BODY = 1 shl 20
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutableState = MutableStateFlow(UpdateState())
     val state: StateFlow<UpdateState> = mutableState.asStateFlow()
 
@@ -76,11 +81,13 @@ object UpdateChecker {
         val prefs = prefs(context)
         val seen = prefs.getString("latest", null)
         val available = seen?.takeIf { isNewerVersion(it, installedVersion(context)) }
-        mutableState.value = mutableState.value.copy(
-            autoCheck = prefs.getBoolean("auto", true),
-            available = available,
-            dismissed = available != null && prefs.getString("dismissed", null) == available,
-        )
+        mutableState.update {
+            it.copy(
+                autoCheck = prefs.getBoolean("auto", true),
+                available = available,
+                dismissed = available != null && prefs.getString("dismissed", null) == available,
+            )
+        }
     }
 
     fun checkIfDue(context: Context) {
@@ -95,39 +102,44 @@ object UpdateChecker {
 
     fun check(context: Context, manual: Boolean = true) {
         val app = context.applicationContext
-        synchronized(this) {
-            if (mutableState.value.checking) return
-            mutableState.value = mutableState.value.copy(checking = true, outcome = null)
-        }
-        thread(isDaemon = true, name = "update-check") {
-            val installed = installedVersion(app)
-            val latest = try { fetchLatest(installed) } catch (_: Exception) { null }
+        // update{} is atomic, so a concurrent setAutoCheck() or dismiss() is never overwritten.
+        var started = false
+        mutableState.update { if (it.checking) it else { started = true; it.copy(checking = true, outcome = null) } }
+        if (!started) return
+        scope.launch {
+            // Whatever goes wrong, `checking` must be cleared or the button stays disabled for good.
+            val installed = try { installedVersion(app) } catch (_: Exception) { null }
+            val latest = installed?.let { try { fetchLatest(it) } catch (_: Exception) { null } }
             if (latest != null) prefs(app).edit { putString("latest", latest).putLong("last_check", System.currentTimeMillis()) }
-            val available = latest?.takeIf { isNewerVersion(it, installed) }
-            mutableState.value = mutableState.value.copy(
-                checking = false,
-                available = available,
-                dismissed = available != null && prefs(app).getString("dismissed", null) == available,
-                // A failed background check stays silent; only a manual one reports back.
-                outcome = when {
-                    !manual -> null
-                    latest == null -> UpdateOutcome.FAILED
-                    available == null -> UpdateOutcome.UP_TO_DATE
-                    else -> null
-                },
-            )
+            // `latest` is only non-null when `installed` is, so the comparison needs no extra check.
+            val available = latest?.takeIf { isNewerVersion(it, installed.orEmpty()) }
+            val dismissed = available != null && prefs(app).getString("dismissed", null) == available
+            mutableState.update {
+                it.copy(
+                    checking = false,
+                    available = available,
+                    dismissed = dismissed,
+                    // A failed background check stays silent; only a manual one reports back.
+                    outcome = when {
+                        !manual -> null
+                        latest == null -> UpdateOutcome.FAILED
+                        available == null -> UpdateOutcome.UP_TO_DATE
+                        else -> null
+                    },
+                )
+            }
         }
     }
 
     fun setAutoCheck(context: Context, enabled: Boolean) {
         prefs(context).edit { putBoolean("auto", enabled) }
-        mutableState.value = mutableState.value.copy(autoCheck = enabled)
+        mutableState.update { it.copy(autoCheck = enabled) }
     }
 
     fun dismiss(context: Context) {
         val version = mutableState.value.available ?: return
         prefs(context).edit { putString("dismissed", version) }
-        mutableState.value = mutableState.value.copy(dismissed = true)
+        mutableState.update { if (it.available == version) it.copy(dismissed = true) else it }
     }
 
     private fun fetchLatest(installed: String): String? {
