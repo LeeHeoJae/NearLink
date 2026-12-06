@@ -277,7 +277,17 @@ mod tests {
         include_str!("pairing.rs"),
         include_str!("theme.rs"),
         include_str!("tray.rs"),
-        include_str!("ui.rs"),
+        include_str!("ui/appearance.rs"),
+        include_str!("ui/dialogs.rs"),
+        include_str!("ui/draw.rs"),
+        include_str!("ui/layout.rs"),
+        include_str!("ui/main_window.rs"),
+        include_str!("ui/mod.rs"),
+        include_str!("ui/preview.rs"),
+        include_str!("ui/startup.rs"),
+        include_str!("ui/tray_host.rs"),
+        include_str!("ui/updates.rs"),
+        include_str!("ui/util.rs"),
         include_str!("update.rs"),
     ];
 
