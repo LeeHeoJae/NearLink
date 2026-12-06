@@ -50,6 +50,27 @@ internal fun isNewerVersion(candidate: String, current: String): Boolean {
     return false
 }
 
+/**
+ * The state once a check has finished. [latest] is null when the check failed, [installed] when the
+ * running version could not be read; [dismissedVersion] is the version the user hid the banner for.
+ * Fields it does not set, such as [UpdateState.autoCheck], keep their value, so a change made while checking survives.
+ */
+internal fun UpdateState.afterCheck(latest: String?, installed: String?, dismissedVersion: String?, manual: Boolean): UpdateState {
+    val available = latest?.takeIf { installed != null && isNewerVersion(it, installed) }
+    return copy(
+        checking = false,
+        available = available,
+        dismissed = available != null && dismissedVersion == available,
+        // A failed background check stays silent; only a manual one reports back.
+        outcome = when {
+            !manual -> null
+            latest == null -> UpdateOutcome.FAILED
+            available == null -> UpdateOutcome.UP_TO_DATE
+            else -> null
+        },
+    )
+}
+
 /** The normalised version of a release tag, or null when the tag is not a plain version. */
 internal fun releaseVersion(tag: String?): String? = tag?.let(::parseVersion)?.joinToString(".")
 
@@ -102,32 +123,19 @@ object UpdateChecker {
 
     fun check(context: Context, manual: Boolean = true) {
         val app = context.applicationContext
-        // update{} is atomic, so a concurrent setAutoCheck() or dismiss() is never overwritten.
-        var started = false
-        mutableState.update { if (it.checking) it else { started = true; it.copy(checking = true, outcome = null) } }
-        if (!started) return
+        // Claim the check with compareAndSet: update{} may rerun its lambda, so it can't also say who won.
+        while (true) {
+            val current = mutableState.value
+            if (current.checking) return
+            if (mutableState.compareAndSet(current, current.copy(checking = true, outcome = null))) break
+        }
         scope.launch {
             // Whatever goes wrong, `checking` must be cleared or the button stays disabled for good.
             val installed = try { installedVersion(app) } catch (_: Exception) { null }
             val latest = installed?.let { try { fetchLatest(it) } catch (_: Exception) { null } }
             if (latest != null) prefs(app).edit { putString("latest", latest).putLong("last_check", System.currentTimeMillis()) }
-            // `latest` is only non-null when `installed` is, so the comparison needs no extra check.
-            val available = latest?.takeIf { isNewerVersion(it, installed.orEmpty()) }
-            val dismissed = available != null && prefs(app).getString("dismissed", null) == available
-            mutableState.update {
-                it.copy(
-                    checking = false,
-                    available = available,
-                    dismissed = dismissed,
-                    // A failed background check stays silent; only a manual one reports back.
-                    outcome = when {
-                        !manual -> null
-                        latest == null -> UpdateOutcome.FAILED
-                        available == null -> UpdateOutcome.UP_TO_DATE
-                        else -> null
-                    },
-                )
-            }
+            val dismissedVersion = prefs(app).getString("dismissed", null)
+            mutableState.update { it.afterCheck(latest, installed, dismissedVersion, manual) }
         }
     }
 
