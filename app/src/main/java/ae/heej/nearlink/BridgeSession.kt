@@ -11,15 +11,22 @@ import androidx.core.content.edit
 object BridgeSession {
     private fun prefs(context: Context) = context.getSharedPreferences("bridge_session", Context.MODE_PRIVATE)
 
+    /**
+     * The saved peers, kept in memory after the first read. GATT callbacks ask for this on every
+     * request, and only this object writes the preference, so the copy cannot go stale.
+     */
+    private var peerCache: Set<String>? = null
+
     /** Migrate the old single-peer preference once, without re-enabling a stopped peer. */
     @Synchronized fun savedPeers(context: Context): Set<String> {
+        peerCache?.let { return it }
         val store = prefs(context)
         if (!store.contains("peers_v2")) {
             val old = store.getString("address", null)
             val peers = if (store.getBoolean("enabled", false) && old != null) setOf(old) else emptySet()
             store.edit().putStringSet("peers_v2", peers).commit()
         }
-        return store.getStringSet("peers_v2", emptySet())!!.toSet()
+        return store.getStringSet("peers_v2", emptySet())!!.toSet().also { peerCache = it }
     }
 
     fun savedPeer(context: Context): String? = savedPeers(context).firstOrNull()
@@ -34,6 +41,7 @@ object BridgeSession {
     @Synchronized fun removePeer(context: Context, address: String) {
         val remaining = savedPeers(context).filterNot { it.equals(address, true) }.toSet()
         prefs(context).edit().putStringSet("peers_v2", remaining).commit()
+        peerCache = remaining
     }
 
     /** Drops every stored intent for a device the user removed from the list. */
@@ -52,9 +60,11 @@ object BridgeSession {
         val wasReceiving = contains(context, normalized) && !sendsOnlyTo(context, normalized)
         context.getSharedPreferences("bridge_peer_readings", Context.MODE_PRIVATE).edit()
             .remove("$normalized.stop_unconfirmed").apply()
-        prefs(context).edit().putStringSet("peers_v2", savedPeers(context) + normalized)
+        val peers = savedPeers(context) + normalized
+        prefs(context).edit().putStringSet("peers_v2", peers)
             .putString("address", normalized).putBoolean("enabled", true)
             .putBoolean("$normalized.send_only", !receiveBattery).remove("stop_notice").commit()
+        peerCache = peers
         context.startForegroundService(Intent(context, BatteryService::class.java))
         if (receiveBattery) {
             context.startForegroundService(Intent(context, ReceiverService::class.java).putExtra("address", address))
@@ -69,8 +79,10 @@ object BridgeSession {
         }
     }
 
-    fun disable(context: Context) {
-        prefs(context).edit().putBoolean("enabled", false).putStringSet("peers_v2", emptySet()).apply()
+    /** Committed like every other change to the peer list, so a killed process cannot restore peers. */
+    @Synchronized fun disable(context: Context) {
+        prefs(context).edit().putBoolean("enabled", false).putStringSet("peers_v2", emptySet()).commit()
+        peerCache = emptySet()
     }
 
     fun requestStop(context: Context, address: String? = null) {
