@@ -280,6 +280,7 @@ mod tests {
         include_str!("ui/appearance.rs"),
         include_str!("ui/dialogs.rs"),
         include_str!("ui/draw.rs"),
+        include_str!("ui/events.rs"),
         include_str!("ui/layout.rs"),
         include_str!("ui/main_window.rs"),
         include_str!("ui/mod.rs"),
