@@ -16,6 +16,8 @@ internal object BleIds {
 internal object BleTimings {
     /** How long a new device may connect after "prepare to connect". */
     const val PREPARATION_WINDOW_MS = 120_000L
+    /** Adding a device waits no longer than the other device stays prepared. */
+    const val PAIRING_TIMEOUT_MS = PREPARATION_WINDOW_MS
     /** Without a peer heartbeat for this long, a bridge that has no saved peer stops. */
     const val PEER_LEASE_MS = 120_000L
     const val NOTIFICATION_TIMEOUT_MS = 15_000L

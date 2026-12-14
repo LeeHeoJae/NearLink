@@ -64,7 +64,7 @@ class PairingModel(application: Application) : AndroidViewModel(application) {
         val requestGeneration = generation
         busy = true
         message = context.getString(R.string.pair_searching)
-        handler.postDelayed(timeout, 120_000)
+        handler.postDelayed(timeout, BleTimings.PAIRING_TIMEOUT_MS)
         val filter = BluetoothLeDeviceFilter.Builder().setScanFilter(
             ScanFilter.Builder().setServiceUuid(ParcelUuid(BRIDGE_UUID)).build()).build()
         val request = AssociationRequest.Builder().addDeviceFilter(filter).setSingleDevice(false).build()
