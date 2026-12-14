@@ -18,6 +18,8 @@
     <string name="send_err_start">Couldn\'t start sending battery info. Check Bluetooth and try again.</string>
     <string name="notif_sharing_title">Sharing battery info</string>
     <string name="notif_sharing_text">Connected devices can see this device\'s battery.</string>
+    <string name="notif_preparing_title">Ready to connect</string>
+    <string name="notif_preparing_text">On the other device, tap Add device and choose this one.</string>
     <string name="send_err_unavailable">Sending battery info isn\'t available. Check Bluetooth and whether this device supports BLE.</string>
     <string name="send_err_open_service">Couldn\'t open the battery service. Check Bluetooth and try again.</string>
     <string name="send_err_register_service">Couldn\'t register the battery service. Try again.</string>

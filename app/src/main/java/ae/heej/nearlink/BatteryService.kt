@@ -77,7 +77,18 @@ class BatteryService : Service() {
     private val preparationExpired = Runnable {
         readyUntil = 0L
         BridgeStatus.preparation(PreparationState.EXPIRED)
+        updateSharingNotification()
     }
+
+    /** While prepared, the notification counts down the time left to add this device from another one. */
+    private fun sharingNotification(): android.app.Notification {
+        val left = readyUntil - android.os.SystemClock.elapsedRealtime()
+        return if (left > 0) Notifications.connection(this, getString(R.string.notif_preparing_title),
+            getString(R.string.notif_preparing_text), countdownTo = System.currentTimeMillis() + left)
+        else Notifications.connection(this, getString(R.string.notif_sharing_title), getString(R.string.notif_sharing_text))
+    }
+
+    private fun updateSharingNotification() = Notifications.update(this, Notifications.SENDER_ID, sharingNotification())
     private val leaseExpired = Runnable {
         if (BridgeSession.savedPeer(this) != null) return@Runnable
         Log.i(TAG, "Peer heartbeat expired; stopping bridge")
@@ -102,6 +113,7 @@ class BatteryService : Service() {
             leaseHandler.removeCallbacks(preparationExpired)
             leaseHandler.postDelayed(preparationExpired, BleTimings.PREPARATION_WINDOW_MS)
             renewLease()
+            updateSharingNotification()
         }
         return if (BridgeSession.savedPeer(this) != null) START_STICKY else START_NOT_STICKY
     }
@@ -165,8 +177,7 @@ class BatteryService : Service() {
     override fun onCreate() {
         super.onCreate()
         BridgeStatus.initialize(this)
-        startForeground(Notifications.SENDER_ID, Notifications.connection(this,
-            getString(R.string.notif_sharing_title), getString(R.string.notif_sharing_text)))
+        startForeground(Notifications.SENDER_ID, sharingNotification())
         registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let {
             receiver.onReceive(this, it)
         }
@@ -349,6 +360,7 @@ class BatteryService : Service() {
                             readyUntil = 0L
                             leaseHandler.removeCallbacks(preparationExpired)
                             BridgeStatus.preparation(PreparationState.ACCEPTED)
+                            updateSharingNotification()
                             renewLease()
                             server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
                         } catch (e: Exception) {

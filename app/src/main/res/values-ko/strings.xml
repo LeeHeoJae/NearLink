@@ -18,6 +18,8 @@
     <string name="send_err_start">배터리 보내기를 시작하지 못했어요. 블루투스를 확인하고 다시 시도해 주세요.</string>
     <string name="notif_sharing_title">배터리 정보 공유 중</string>
     <string name="notif_sharing_text">연결한 기기가 이 기기의 배터리를 확인할 수 있어요.</string>
+    <string name="notif_preparing_title">연결 준비 중</string>
+    <string name="notif_preparing_text">다른 기기에서 기기 추가를 눌러 이 기기를 선택해 주세요.</string>
     <string name="send_err_unavailable">배터리 보내기를 사용할 수 없어요. 블루투스 상태와 기기의 BLE 지원 여부를 확인해 주세요.</string>
     <string name="send_err_open_service">배터리 서비스를 열지 못했어요. 블루투스를 확인하고 다시 시도해 주세요.</string>
     <string name="send_err_register_service">배터리 서비스를 등록하지 못했어요. 다시 시도해 주세요.</string>

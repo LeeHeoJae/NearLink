@@ -7,6 +7,7 @@ All notable changes to NearLink are listed here. The format follows
 
 ### Added
 
+- Countdown in the Android app's sharing notification after "Prepare to connect", so you can see how long is left while you add the device from another one.
 - Battery summary in the Windows tray icon's hover text, which is also its name for screen readers. Each device shows its level and charging state, or why its reading may not be current.
 - Charging state in the Android app's ongoing receiving notification. Expanding the notification lists each connected device on its own line, so long lists are no longer cut off.
 - Windows tray icon option "Show lowest battery level", which shows the lowest fresh level across all devices as a number. Pinning a single device is still available. The choice is also in Settings under "Tray icon", not only in the tray menu.

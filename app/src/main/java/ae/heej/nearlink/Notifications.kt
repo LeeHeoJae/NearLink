@@ -34,14 +34,26 @@ internal object Notifications {
         return Notification.Action.Builder(null, context.getString(R.string.stop_all_connections), intent).build()
     }
 
-    /** With several [lines], the collapsed text joins them and the expanded view gives each its own line. */
-    fun connection(context: Context, title: String, text: String, lines: List<String> = emptyList()): Notification {
+    /**
+     * With several [lines], the collapsed text joins them and the expanded view gives each its own line.
+     * [countdownTo] is a wall-clock time the notification counts down to.
+     */
+    fun connection(context: Context, title: String, text: String, lines: List<String> = emptyList(),
+                   countdownTo: Long? = null): Notification {
         ensureChannels(context)
         return Notification.Builder(context, CONNECTION_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(title)
             .setContentText(text)
             .apply { if (lines.size > 1) style = Notification.BigTextStyle().bigText(lines.joinToString("\n")) }
+            .apply {
+                if (countdownTo != null) {
+                    setWhen(countdownTo)
+                    setShowWhen(true)
+                    setUsesChronometer(true)
+                    setChronometerCountDown(true)
+                }
+            }
             .setContentIntent(openApp(context))
             .addAction(stopAll(context))
             .setOnlyAlertOnce(true)
