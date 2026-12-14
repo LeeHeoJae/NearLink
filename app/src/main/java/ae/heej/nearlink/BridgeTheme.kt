@@ -4,6 +4,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +36,8 @@ private val LightColors = lightColorScheme(
     primary = Color(0xFF1559CE), onPrimary = Color.White,
     primaryContainer = Color(0xFFE8F0FF), onPrimaryContainer = Color(0xFF164B9E),
     secondaryContainer = Color(0xFFE8F0FF), onSecondaryContainer = Color(0xFF164B9E),
+    tertiary = Color(0xFF1559CE), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFE8F0FF), onTertiaryContainer = Color(0xFF164B9E),
     background = Color(0xFFF2F2F6), onBackground = Color(0xFF17171B),
     surface = Color.White, onSurface = Color(0xFF17171B),
     surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFF2F2F6),
@@ -44,6 +48,8 @@ private val DarkColors = darkColorScheme(
     primary = Color(0xFF9BBFFF), onPrimary = Color(0xFF002F77),
     primaryContainer = Color(0xFF18345C), onPrimaryContainer = Color(0xFFD8E6FF),
     secondaryContainer = Color(0xFF18345C), onSecondaryContainer = Color(0xFFD8E6FF),
+    tertiary = Color(0xFF9BBFFF), onTertiary = Color(0xFF002F77),
+    tertiaryContainer = Color(0xFF18345C), onTertiaryContainer = Color(0xFFD8E6FF),
     background = Color(0xFF08080A), onBackground = Color(0xFFF3F3F6),
     surface = Color(0xFF1C1C20), onSurface = Color(0xFFF3F3F6),
     surfaceContainer = Color(0xFF26262B), surfaceContainerHigh = Color(0xFF26262B), surfaceContainerHighest = Color(0xFF303036),
@@ -68,8 +74,17 @@ private val BridgeShapes = Shapes(
     extraLarge = BridgeDesign.groupShape
 )
 
+/**
+ * Caution text for retrying, waiting and stale states; always paired with words.
+ * Same values as the Windows app's warning color. Material has no slot for it.
+ */
+internal val LocalCautionColor = staticCompositionLocalOf { Color(0xFF9D5D00) }
+
 @Composable
 internal fun BridgeTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
-        typography = BridgeTypography, shapes = BridgeShapes, content = content)
+    val dark = isSystemInDarkTheme()
+    CompositionLocalProvider(LocalCautionColor provides if (dark) Color(0xFFFCE100) else Color(0xFF9D5D00)) {
+        MaterialTheme(colorScheme = if (dark) DarkColors else LightColors,
+            typography = BridgeTypography, shapes = BridgeShapes, content = content)
+    }
 }

@@ -108,7 +108,7 @@ private fun BridgeContent(status: BridgeSnapshot, notice: Notice?, pairing: Bool
                         .padding(horizontal = BridgeDesign.pageInset)) {
                         PageHeader(managed, expanded)
                         UpdateBanner(update, actions)
-                            notice?.let { NoticeCard(it, actions) }
+                        notice?.let { NoticeCard(it, actions) }
                         if (managed) {
                             ManagedControls(status, pairing, batteryRestricted, { showAddOptions = true }, actions)
                             Spacer(Modifier.height(BridgeDesign.gap))
@@ -270,7 +270,7 @@ private fun UpdateGroup(update: UpdateState, actions: BridgeActions) {
                 update.outcome == UpdateOutcome.FAILED -> stringResource(R.string.update_failed)
                 else -> null
             }
-            status?.let { StatusText(it, error = update.outcome == UpdateOutcome.FAILED) }
+            status?.let { StatusText(it, if (update.outcome == UpdateOutcome.FAILED) StatusTone.ERROR else StatusTone.NORMAL) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (update.available != null) {
                     TextButton(onClick = actions.onUpdateOpen, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.update_download)) }
@@ -357,7 +357,7 @@ private fun PreparationGroup(status: BridgeSnapshot, pairing: Boolean, onSend: (
             if (pairing || (!status.hasCompletedSetup() && status.receiveState != ReceiveState.STOPPED)) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 StatusText(if (pairing) stringResource(R.string.waiting_for_pairing) else receiveText(status.receiveState),
-                    status.receiveState == ReceiveState.ERROR)
+                    if (pairing) StatusTone.NORMAL else receiveTone(status.receiveState))
                 status.receiveDetail?.let { SecondaryText(it.asString()) }
             }
             // Preparation and a first connection can run services before the first read: keep cancellation reachable.
@@ -398,7 +398,11 @@ private fun PreparationFeedback(status: BridgeSnapshot) {
         status.preparationState == PreparationState.OPEN && status.sendState == SendState.ADVERTISING -> stringResource(R.string.prep_ready)
         else -> stringResource(R.string.prep_idle)
     }
-    StatusText(title, status.sendState == SendState.ERROR)
+    StatusText(title, when {
+        status.sendState == SendState.ERROR -> StatusTone.ERROR
+        status.sendState == SendState.WAITING_FOR_BLUETOOTH -> StatusTone.CAUTION
+        else -> StatusTone.NORMAL
+    })
     val expiredHintShown = status.sendState != SendState.ERROR && (status.preparationState == PreparationState.EXPIRED ||
         (status.preparationState == PreparationState.OPEN && seconds == 0L))
     if (status.preparationState == PreparationState.OPEN && seconds > 0L && status.sendState == SendState.ADVERTISING) {
@@ -453,13 +457,13 @@ private fun PeerItem(peer: PeerSnapshot, now: Long, actions: BridgeActions, wide
                         PeerSummary(peer)
                         ReadingDetails(peer, reading, now)
                     }
-                    Text("${reading.level}%", style = MaterialTheme.typography.displayMedium)
+                    ReadingLevel(peer, reading)
                 }
             } else {
                 PeerSummary(peer)
                 if (peer.sendOnly) SecondaryText(stringResource(R.string.peer_send_only_note))
                 else if (reading != null) {
-                    Text("${reading.level}%", style = MaterialTheme.typography.displayMedium)
+                    ReadingLevel(peer, reading)
                     ReadingDetails(peer, reading, now)
                 } else SecondaryText(stringResource(R.string.peer_no_reading))
             }
@@ -505,7 +509,15 @@ private fun PeerItem(peer: PeerSnapshot, now: Long, actions: BridgeActions, wide
 private fun PeerSummary(peer: PeerSnapshot) {
     Text(peer.displayText().asString(), style = MaterialTheme.typography.titleLarge)
     if (peer.alias != null) SecondaryText(stringResource(R.string.bluetooth_name, peer.peerName))
-    StatusText(receiveText(peer.receiveState), peer.receiveState == ReceiveState.ERROR)
+    StatusText(receiveText(peer.receiveState), receiveTone(peer.receiveState))
+}
+
+/** The last level stays visible after a disconnect, but dimmed so it doesn't read as current. */
+@Composable
+private fun ReadingLevel(peer: PeerSnapshot, reading: LastReading) {
+    Text("${reading.level}%", style = MaterialTheme.typography.displayMedium,
+        color = if (peer.receiveState == ReceiveState.CONNECTED) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -643,6 +655,14 @@ private fun SettingSwitch(title: String, description: String, checked: Boolean, 
     }
 }
 
+/** Error, caution (retrying, waiting) and stopped states never share the connected color. */
+private fun receiveTone(state: ReceiveState): StatusTone = when (state) {
+    ReceiveState.ERROR -> StatusTone.ERROR
+    ReceiveState.RETRYING, ReceiveState.WAITING_FOR_BLUETOOTH -> StatusTone.CAUTION
+    ReceiveState.STOPPED -> StatusTone.MUTED
+    else -> StatusTone.NORMAL
+}
+
 @Composable
 private fun receiveText(state: ReceiveState): String = when (state) {
     ReceiveState.STOPPED -> stringResource(R.string.recv_text_stopped)
@@ -690,10 +710,17 @@ private fun SecondaryText(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+private enum class StatusTone { NORMAL, CAUTION, ERROR, MUTED }
+
 @Composable
-private fun StatusText(text: String, error: Boolean) {
+private fun StatusText(text: String, tone: StatusTone) {
     Text(text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
-        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        color = when (tone) {
+            StatusTone.NORMAL -> MaterialTheme.colorScheme.primary
+            StatusTone.CAUTION -> LocalCautionColor.current
+            StatusTone.ERROR -> MaterialTheme.colorScheme.error
+            StatusTone.MUTED -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
