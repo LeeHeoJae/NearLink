@@ -8,6 +8,12 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * Quick Settings shortcut for "Prepare to connect". It opens the app rather than starting the service
@@ -15,17 +21,36 @@ import android.service.quicksettings.TileService
  */
 class PrepareTileService : TileService() {
     companion object {
-        /** Asks the system to redraw the tile if it is shown, so it never claims an expired preparation. */
+        /** Asks the system to bind the tile if it is not listening yet; a listening tile follows the state itself. */
         fun refresh(context: Context) {
             try { requestListeningState(context, ComponentName(context, PrepareTileService::class.java)) }
             catch (_: Exception) { }
         }
     }
 
+    private var listening: CoroutineScope? = null
+
+    /** While the panel shows the tile, it follows the preparation so it never claims one that ended. */
     override fun onStartListening() {
+        listening?.cancel()
+        listening = MainScope().apply {
+            launch {
+                BridgeStatus.state.map { it.preparationState == PreparationState.OPEN }.distinctUntilChanged().collect(::show)
+            }
+        }
+    }
+
+    override fun onStopListening() {
+        listening?.cancel()
+        listening = null
+    }
+
+    private fun show(preparing: Boolean) {
         qsTile?.apply {
-            state = if (BridgeStatus.state.value.preparationState == PreparationState.OPEN) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            if (Build.VERSION.SDK_INT >= 29) subtitle = if (state == Tile.STATE_ACTIVE) getString(R.string.tile_subtitle_preparing) else null
+            // The manifest label follows the system language; this one follows the app's own language.
+            label = getString(R.string.prepare_to_connect)
+            state = if (preparing) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            if (Build.VERSION.SDK_INT >= 29) subtitle = if (preparing) getString(R.string.tile_subtitle_preparing) else null
             updateTile()
         }
     }

@@ -45,7 +45,8 @@ internal object Notifications {
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(title)
             .setContentText(text)
-            .apply { if (lines.size > 1) style = Notification.BigTextStyle().bigText(lines.joinToString("\n")) }
+            // Expanding shows every line, or the whole text when it is too long for one line.
+            .setStyle(Notification.BigTextStyle().bigText(if (lines.size > 1) lines.joinToString("\n") else text))
             .apply {
                 if (countdownTo != null) {
                     setWhen(countdownTo)
