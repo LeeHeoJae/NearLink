@@ -75,7 +75,7 @@ internal fun BridgeSnapshot.receiverSummary(): List<UiText> {
         .sortedBy { it.displayName }
     if (connected.isNotEmpty()) return connected.map {
         val reading = it.lastReading!!
-        ui(if (reading.charging == true) R.string.summary_device_charging else R.string.summary_device, it.displayName, reading.level)
+        ui(if (reading.charging == true) R.string.summary_device_charging else R.string.summary_device, it.displayText(), reading.level)
     }
     val waiting = peers.values.count { it.receiveState != ReceiveState.STOPPED && it.receiveState != ReceiveState.SEND_ONLY }
     return listOf(if (waiting > 0) UiText.Plural(R.plurals.summary_waiting, waiting) else ui(R.string.summary_none))

@@ -55,11 +55,14 @@ class PeerAlertsTest {
             "b" to PeerSnapshot("b", "휴대폰", ReceiveState.CONNECTED, lastReading = LastReading("b", "휴대폰", 85, 1, charging = false), alias = "업무폰"),
             "c" to PeerSnapshot("c", "꺼진 기기", ReceiveState.RETRYING, lastReading = LastReading("c", "꺼진 기기", 5, 1)),
             "d" to PeerSnapshot("d", "시계", ReceiveState.CONNECTED, lastReading = LastReading("d", "시계", 60, 1)),
+            "e" to PeerSnapshot("e", "", ReceiveState.CONNECTED, lastReading = LastReading("e", "", 30, 1)),
         ))
+        // A device with no name or nickname is called "Selected device", as in the app.
         assertEquals(listOf(
-            ui(R.string.summary_device, "시계", 60),
-            ui(R.string.summary_device, "업무폰", 85),
-            ui(R.string.summary_device_charging, "태블릿", 40),
+            ui(R.string.summary_device, ui(R.string.selected_device), 30),
+            ui(R.string.summary_device, UiText.Raw("시계"), 60),
+            ui(R.string.summary_device, UiText.Raw("업무폰"), 85),
+            ui(R.string.summary_device_charging, UiText.Raw("태블릿"), 40),
         ), snapshot.receiverSummary())
         assertEquals(listOf(UiText.Plural(R.plurals.summary_waiting, 1)), BridgeSnapshot(peers = mapOf("c" to snapshot.peers["c"]!!)).receiverSummary())
         assertEquals(listOf(ui(R.string.summary_none)), BridgeSnapshot().receiverSummary())
