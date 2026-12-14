@@ -13,6 +13,9 @@ use windows::{
     core::{Result, HRESULT, PCWSTR},
 };
 
+/// The first pairing waits this long for the user to confirm on both devices.
+const PAIRING_TIMEOUT_SECS: u64 = 60;
+
 struct Registration {
     custom: DeviceInformationCustomPairing,
     token: i64,
@@ -88,7 +91,7 @@ pub(super) fn request(pairing: &DeviceInformationPairing, stop: &Arc<AtomicBool>
     let result = wait(custom.PairWithProtectionLevelAsync(
         DevicePairingKinds::ConfirmOnly | DevicePairingKinds::ConfirmPinMatch,
         DevicePairingProtectionLevel::Encryption,
-    )?, stop, 60)?;
+    )?, stop, PAIRING_TIMEOUT_SECS)?;
     let status = result.Status()?;
     if status != DevicePairingResultStatus::Paired && status != DevicePairingResultStatus::AlreadyPaired {
         let detail = callback_error.lock().unwrap().clone().unwrap_or_else(|| {

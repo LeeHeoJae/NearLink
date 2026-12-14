@@ -111,6 +111,9 @@ impl Drop for Apartment {
     }
 }
 
+/// Each GATT operation is canceled after this long; the README promises 20 seconds.
+const OPERATION_TIMEOUT_SECS: u64 = 20;
+
 fn wait<T: RuntimeType>(
     operation: IAsyncOperation<T>,
     stop: &AtomicBool,
@@ -148,7 +151,7 @@ fn write(characteristic: &GattCharacteristic, value: &[u8], stop: &AtomicBool) -
             GattWriteOption::WriteWithResponse,
         )?,
         stop,
-        20,
+        OPERATION_TIMEOUT_SECS,
     )?;
     if result.Status()? != GattCommunicationStatus::Success {
         return Err(failure(
@@ -162,7 +165,7 @@ fn read(characteristic: &GattCharacteristic, stop: &AtomicBool) -> Result<Vec<u8
     let result = wait(
         characteristic.ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)?,
         stop,
-        20,
+        OPERATION_TIMEOUT_SECS,
     )?;
     if result.Status()? != GattCommunicationStatus::Success {
         return Err(failure(t("Couldn't read battery info.")));
@@ -178,7 +181,7 @@ fn characteristic(
     let result = wait(
         service.GetCharacteristicsForUuidWithCacheModeAsync(uuid, BluetoothCacheMode::Uncached)?,
         stop,
-        20,
+        OPERATION_TIMEOUT_SECS,
     )?;
     if result.Status()? != GattCommunicationStatus::Success
         || result.Characteristics()?.Size()? == 0
@@ -260,7 +263,7 @@ fn subscribe(
             GattClientCharacteristicConfigurationDescriptorValue::Notify,
         )?,
         stop,
-        20,
+        OPERATION_TIMEOUT_SECS,
     )?;
     if result != GattCommunicationStatus::Success {
         return Err(failure(t("Couldn't enable battery change notifications.")));
@@ -316,7 +319,7 @@ fn connection(
     } else {
         BluetoothLEDevice::FromIdAsync(&saved.device_id.into())?
     };
-    let device = wait(operation, stop, 20)?;
+    let device = wait(operation, stop, OPERATION_TIMEOUT_SECS)?;
     let mut link = Link {
         device,
         session: None,
@@ -359,7 +362,7 @@ fn connection(
     let session = wait(
         GattSession::FromDeviceIdAsync(&link.device.BluetoothDeviceId()?)?,
         stop,
-        20,
+        OPERATION_TIMEOUT_SECS,
     )?;
     link.session = Some(session.clone());
     session.SetMaintainConnection(true)?;
@@ -417,7 +420,7 @@ fn connection(
             BluetoothCacheMode::Uncached,
         )?,
         stop,
-        20,
+        OPERATION_TIMEOUT_SECS,
     )?;
     let status = result.Status()?;
     if status != GattCommunicationStatus::Success {
