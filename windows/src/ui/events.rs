@@ -211,6 +211,9 @@ pub(super) unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_ENDSESSION if wparam.0 != 0 => {
+            // Windows may end the process as soon as this returns, before the message
+            // loop exits, so release BLE sessions and save learned identities now.
+            let _ = app.finish();
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -235,7 +238,9 @@ pub(super) unsafe extern "system" fn window_proc(
                 }
             } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                 app.tray_menu();
-            } else if event == NIN_BALLOONUSERCLICK && app.update_found.is_some() {
+            } else if event == NIN_BALLOONUSERCLICK && app.update_balloon {
+                // Battery alerts share the balloon; only the update announcement opens the page.
+                app.update_balloon = false;
                 app.open_update_page();
             }
             LRESULT(0)

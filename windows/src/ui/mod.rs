@@ -141,6 +141,8 @@ struct App {
     update_found: Option<String>,
     update_busy: bool,
     update_manual: bool,
+    /// Whether the most recent balloon announced an update, so only that one opens the page.
+    update_balloon: bool,
     update_result: Arc<Mutex<Option<Result<String, String>>>>,
 }
 
@@ -254,6 +256,7 @@ pub fn run() -> Result<(), String> {
             update_found: None,
             update_busy: false,
             update_manual: false,
+            update_balloon: false,
             update_result: Arc::new(Mutex::new(None)),
         }));
         let pointer = app.as_ref() as *const RefCell<App>;
@@ -309,16 +312,9 @@ pub fn run() -> Result<(), String> {
             DispatchMessageW(&message);
         }
         let mut state = app.borrow_mut();
-        state.engine.shutdown();
         // A final BLE callback may have learned the paired identity just before
         // Quit. Persist it while the instance mutex and host still belong to us.
-        if !state.preview {
-            let model = state.model.lock().unwrap();
-            if model.dirty {
-                state.persist(&model.settings)?;
-            }
-        }
-        state.remove_tray();
+        let saved = state.finish();
         for font in [
             state.font,
             state.heading,
@@ -338,7 +334,7 @@ pub fn run() -> Result<(), String> {
         let _ = DestroyIcon(state.tray_icon);
         let _ = DestroyWindow(host);
         let _ = CloseHandle(mutex);
-        Ok(())
+        saved
     }
 }
 
@@ -349,5 +345,44 @@ impl App {
         } else {
             config::save(&self.directory, settings)
         }
+    }
+
+    /// Applies a settings change and saves it while holding the model lock, so an identity a
+    /// BLE worker learns at the same time is neither overwritten nor lost. Saved peers that
+    /// are still listed are kept in step with the new settings.
+    fn change_settings(&self, change: impl FnOnce(&mut config::Settings)) -> Result<(), String> {
+        let mut model = self.model.lock().unwrap();
+        let mut settings = model.settings.clone();
+        change(&mut settings);
+        self.persist(&settings)?;
+        for saved in &settings.peers {
+            if let Some(peer) = model.peers.get_mut(&saved.address) {
+                peer.saved = saved.clone();
+            }
+        }
+        model.settings = settings;
+        // Everything a worker learned before this point was part of the save.
+        model.dirty = false;
+        Ok(())
+    }
+
+    /// Saves identity details a BLE worker learned since the last save.
+    fn save_learned(&self) -> Result<(), String> {
+        let settings = {
+            let mut model = self.model.lock().unwrap();
+            if !std::mem::take(&mut model.dirty) {
+                return Ok(());
+            }
+            model.settings.clone()
+        };
+        self.persist(&settings)
+    }
+
+    /// Stops BLE work, saves what it learned and removes the tray icon. Safe to repeat.
+    unsafe fn finish(&mut self) -> Result<(), String> {
+        self.engine.shutdown();
+        let saved = self.save_learned();
+        self.remove_tray();
+        saved
     }
 }

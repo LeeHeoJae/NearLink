@@ -299,18 +299,7 @@ impl App {
     }
 
     pub(super) unsafe fn refresh(&mut self) {
-        let learned = {
-            let mut model = self.model.lock().unwrap();
-            if model.dirty {
-                model.dirty = false;
-                Some(model.settings.clone())
-            } else {
-                None
-            }
-        };
-        if let Some(settings) = learned
-            && let Err(error) = self.persist(&settings)
-        {
+        if let Err(error) = self.save_learned() {
             self.model.lock().unwrap().message = error;
         }
         self.update_tray_icon();
@@ -484,8 +473,11 @@ impl App {
         let Some(address) = self.selected() else {
             return;
         };
-        let mut settings = self.model.lock().unwrap().settings.clone();
-        let label = settings
+        let label = self
+            .model
+            .lock()
+            .unwrap()
+            .settings
             .peers
             .iter()
             .find(|peer| peer.address == address)
@@ -504,20 +496,17 @@ impl App {
         {
             return;
         }
-        settings.peers.retain(|peer| peer.address != address);
-        if settings.tray_peer == Some(address) {
-            settings.tray_peer = None;
-        }
-        if let Err(error) = self.persist(&settings) {
+        if let Err(error) = self.change_settings(|settings| {
+            settings.peers.retain(|peer| peer.address != address);
+            if settings.tray_peer == Some(address) {
+                settings.tray_peer = None;
+            }
+        }) {
             fatal(&error);
             return;
         }
         self.engine.stop(address);
-        {
-            let mut model = self.model.lock().unwrap();
-            model.settings = settings;
-            model.peers.remove(&address);
-        }
+        self.model.lock().unwrap().peers.remove(&address);
         self.refresh();
     }
 
@@ -525,20 +514,13 @@ impl App {
         let Some(address) = self.selected() else {
             return;
         };
-        let mut settings = self.model.lock().unwrap().settings.clone();
-        if let Some(peer) = settings.peers.iter_mut().find(|p| p.address == address) {
-            peer.enabled = enabled;
-        }
-        if let Err(error) = self.persist(&settings) {
+        if let Err(error) = self.change_settings(|settings| {
+            if let Some(peer) = settings.peers.iter_mut().find(|p| p.address == address) {
+                peer.enabled = enabled;
+            }
+        }) {
             fatal(&error);
             return;
-        }
-        {
-            let mut model = self.model.lock().unwrap();
-            model.settings = settings;
-            if let Some(peer) = model.peers.get_mut(&address) {
-                peer.saved.enabled = enabled;
-            }
         }
         if self.preview {
             if let Some(peer) = self.model.lock().unwrap().peers.get_mut(&address) {

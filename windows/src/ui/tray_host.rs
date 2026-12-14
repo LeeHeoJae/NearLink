@@ -78,7 +78,7 @@ impl App {
         let _ = Shell_NotifyIconW(NIM_DELETE, &self.tray_data());
     }
 
-    pub(super) unsafe fn notices(&self) {
+    pub(super) unsafe fn notices(&mut self) {
         let notices: Vec<_> = self.model.lock().unwrap().notices.drain(..).collect();
         // A balloon may be suppressed by Windows notification settings or Focus Assist.
         if let Some((title, message)) = notice_balloon(&notices) {
@@ -86,7 +86,9 @@ impl App {
         }
     }
 
-    pub(super) unsafe fn balloon(&self, title: &str, message: &str) {
+    pub(super) unsafe fn balloon(&mut self, title: &str, message: &str) {
+        // A new balloon replaces the previous one; callers that announce an update set this again.
+        self.update_balloon = false;
         let mut data = self.tray_data();
         data.uFlags = NIF_INFO;
         data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
@@ -185,16 +187,16 @@ impl App {
         let _ = DestroyMenu(menu);
         match selected {
             1000..=1017 => {
-                let mut settings = self.model.lock().unwrap().settings.clone();
-                settings.tray_lowest = selected == 1001;
-                settings.tray_peer = match selected {
+                let tray_peer = match selected {
                     1000 | 1001 => None,
                     _ => addresses.get(selected as usize - 1002).copied(),
                 };
-                if let Err(error) = self.persist(&settings) {
+                if let Err(error) = self.change_settings(|settings| {
+                    settings.tray_lowest = selected == 1001;
+                    settings.tray_peer = tray_peer;
+                }) {
                     fatal(&error);
                 } else {
-                    self.model.lock().unwrap().settings = settings;
                     self.refresh();
                 }
             }

@@ -39,6 +39,7 @@ impl App {
                             &[&latest],
                         ),
                     );
+                    self.update_balloon = true;
                 }
                 self.update_found = Some(latest);
             }

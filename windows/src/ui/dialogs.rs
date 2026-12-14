@@ -337,39 +337,43 @@ impl App {
         let Some(candidate) = candidate else {
             return;
         };
-        let mut settings = self.model.lock().unwrap().settings.clone();
-        if !settings
-            .peers
-            .iter()
-            .any(|peer| peer.address == candidate.address)
-        {
-            if settings.peers.len() >= 16 {
-                warn(
-                    dialog.hwnd,
-                    t("You can add up to 16 devices. Remove an unused device first."),
-                );
-                return;
+        // Only this thread adds peers, so the limit checked here still holds in the change below.
+        let full = {
+            let peers = &self.model.lock().unwrap().settings.peers;
+            peers.len() >= 16 && !peers.iter().any(|peer| peer.address == candidate.address)
+        };
+        if full {
+            warn(
+                dialog.hwnd,
+                t("You can add up to 16 devices. Remove an unused device first."),
+            );
+            return;
+        }
+        if let Err(error) = self.change_settings(|settings| {
+            if !settings
+                .peers
+                .iter()
+                .any(|peer| peer.address == candidate.address)
+            {
+                settings.peers.push(SavedPeer::new(
+                    candidate.address,
+                    candidate.name.clone(),
+                    candidate.random_address,
+                ));
             }
-            settings.peers.push(SavedPeer::new(
-                candidate.address,
-                candidate.name.clone(),
-                candidate.random_address,
-            ));
-        }
-        if let Some(peer) = settings
-            .peers
-            .iter_mut()
-            .find(|p| p.address == candidate.address)
-        {
-            peer.enabled = true;
-        }
-        if let Err(error) = self.persist(&settings) {
+            if let Some(peer) = settings
+                .peers
+                .iter_mut()
+                .find(|p| p.address == candidate.address)
+            {
+                peer.enabled = true;
+            }
+        }) {
             fatal(&error);
             return;
         }
         {
             let mut model = self.model.lock().unwrap();
-            model.settings = settings;
             let saved = model
                 .settings
                 .peers
@@ -392,8 +396,8 @@ impl App {
         let Some(dialog) = &self.dialog else {
             return;
         };
-        let mut settings = self.model.lock().unwrap().settings.clone();
-        match dialog.kind {
+        // Read every control first; the change itself runs under the model lock.
+        let change: Box<dyn FnOnce(&mut config::Settings)> = match dialog.kind {
             Kind::Alias(address) => {
                 let alias = control_text(dialog.input)
                     .trim()
@@ -401,13 +405,15 @@ impl App {
                     .filter(|c| !c.is_control())
                     .take(48)
                     .collect::<String>();
-                if let Some(peer) = settings
-                    .peers
-                    .iter_mut()
-                    .find(|peer| peer.address == address)
-                {
-                    peer.alias = alias;
-                }
+                Box::new(move |settings| {
+                    if let Some(peer) = settings
+                        .peers
+                        .iter_mut()
+                        .find(|peer| peer.address == address)
+                    {
+                        peer.alias = alias;
+                    }
+                })
             }
             Kind::Settings => {
                 let threshold = control_text(dialog.input).trim().parse::<u8>();
@@ -416,20 +422,16 @@ impl App {
                     let _ = SetFocus(Some(dialog.input));
                     return;
                 };
-                settings.notifications =
+                let notifications =
                     checked(GetDlgItem(Some(dialog.hwnd), ALERTS as i32).unwrap_or_default());
-                settings.full_notifications =
+                let full_notifications =
                     checked(GetDlgItem(Some(dialog.hwnd), FULL as i32).unwrap_or_default());
-                settings.low_threshold = threshold;
-                settings.check_updates =
+                let check_updates =
                     checked(GetDlgItem(Some(dialog.hwnd), UPDATES as i32).unwrap_or_default());
                 let tray = GetDlgItem(Some(dialog.hwnd), TRAY_ICON as i32).unwrap_or_default();
                 let index = send(tray, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0;
-                if index >= 0 {
-                    let data = send(tray, CB_GETITEMDATA, WPARAM(index as usize), LPARAM(0)).0;
-                    settings.tray_lowest = data == TRAY_LOWEST;
-                    settings.tray_peer = (data > 0).then_some(data as u64);
-                }
+                let tray_choice = (index >= 0)
+                    .then(|| send(tray, CB_GETITEMDATA, WPARAM(index as usize), LPARAM(0)).0);
                 let startup =
                     checked(GetDlgItem(Some(dialog.hwnd), STARTUP as i32).unwrap_or_default());
                 if !self.preview
@@ -439,21 +441,22 @@ impl App {
                     fatal(&error);
                     return;
                 }
+                Box::new(move |settings| {
+                    settings.notifications = notifications;
+                    settings.full_notifications = full_notifications;
+                    settings.low_threshold = threshold;
+                    settings.check_updates = check_updates;
+                    if let Some(data) = tray_choice {
+                        settings.tray_lowest = data == TRAY_LOWEST;
+                        settings.tray_peer = (data > 0).then_some(data as u64);
+                    }
+                })
             }
             Kind::Add => return,
-        }
-        if let Err(error) = self.persist(&settings) {
+        };
+        if let Err(error) = self.change_settings(change) {
             fatal(&error);
             return;
-        }
-        {
-            let mut model = self.model.lock().unwrap();
-            for saved in &settings.peers {
-                if let Some(peer) = model.peers.get_mut(&saved.address) {
-                    peer.saved = saved.clone();
-                }
-            }
-            model.settings = settings;
         }
         self.close_dialog();
         self.refresh();
