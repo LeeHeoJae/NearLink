@@ -27,7 +27,7 @@ Developed for Windows 11 x64 with a BLE adapter. Windows 10 and ARM64 have not b
 - **Remove from list**: removes the registration on this PC. The Windows pairing is kept.
 - To also end Android's registration and sending service, stop that device's connection in the Android app.
 - Closing the window keeps the app running in the tray. Choose Exit from the tray menu to quit.
-- In Settings you can choose the low battery threshold (1–90%), the 100% alert and starting at sign-in. Starting at sign-in is off by default. When on, it registers the current executable path in the user's Run key. Turn it off before moving the file, then turn it on again at the new location.
+- In Settings you can choose the low battery threshold (5–50%), the 100% alert and starting at sign-in. Starting at sign-in is off by default. When on, it registers the current executable path in the user's Run key. Turn it off before moving the file, then turn it on again at the new location.
 - Alerts use Windows tray notifications and may not appear depending on Do Not Disturb and notification settings. When several devices raise alerts at once, they are combined into one notification. A device whose charging state is unknown still raises one low battery alert; it is skipped only when charging is confirmed.
 - The Add device window marks devices already registered on this PC as **Already added**.
 

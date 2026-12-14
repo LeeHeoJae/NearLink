@@ -1,5 +1,6 @@
 use super::*;
 use super::startup::{set_startup, startup_enabled};
+use crate::config::{MAX_LOW_THRESHOLD, MIN_LOW_THRESHOLD};
 
 /// Discovery rows say when a device is already on this PC's list, so it is not added twice.
 fn discovered_label(model: &Model, peer: &crate::model::Discovered) -> String {
@@ -417,8 +418,8 @@ impl App {
             }
             Kind::Settings => {
                 let threshold = control_text(dialog.input).trim().parse::<u8>();
-                let Ok(threshold @ 1..=90) = threshold else {
-                    warn(dialog.hwnd, t("Enter a number from 1 to 90 for the low battery threshold."));
+                let Ok(threshold @ MIN_LOW_THRESHOLD..=MAX_LOW_THRESHOLD) = threshold else {
+                    warn(dialog.hwnd, t("Enter a number from 5 to 50 for the low battery threshold."));
                     let _ = SetFocus(Some(dialog.input));
                     return;
                 };

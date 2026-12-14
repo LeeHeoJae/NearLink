@@ -220,7 +220,7 @@ pub const KO: &[(&str, &str)] = &[
     ("Notify when &fully charged (100%)", "100% 충전 완료 알림(&F)"),
     ("Start in the tray when I sign in to &Windows", "Windows 로그인 시 트레이에서 시작(&W)"),
     ("You can add up to 16 devices. Remove an unused device first.", "최대 16대까지 등록할 수 있어요. 사용하지 않는 기기를 먼저 제거해 주세요."),
-    ("Enter a number from 1 to 90 for the low battery threshold.", "부족 알림 기준은 1~90 사이의 숫자를 입력해 주세요."),
+    ("Enter a number from 5 to 50 for the low battery threshold.", "부족 알림 기준은 5~50 사이의 숫자를 입력해 주세요."),
     ("Remove device", "기기 제거"),
     ("Battery outline (default)", "배터리 윤곽선 (기본)"),
     ("Show lowest battery level", "가장 낮은 배터리 잔량 표시"),

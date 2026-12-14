@@ -21,6 +21,7 @@ All notable changes to NearLink are listed here. The format follows
 
 ### Changed
 
+- The Windows low battery threshold range is now 5–50%, the same as the Android app. A saved threshold outside that range is moved to the nearest end instead of making the settings file fail to load.
 - Initial reconnect attempts use the balanced BLE scan mode.
 - Korean UI messages use the polite 해요 style.
 - Release builds of the Android app no longer write info logs, which included battery values. Collect diagnostics with a debug build.

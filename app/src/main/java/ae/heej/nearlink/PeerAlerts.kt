@@ -5,10 +5,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * Same defaults as the Windows receiver. The threshold range differs: 5–50% here, 1–90% on Windows,
- * and each app clamps or rejects values outside its own range.
- */
+/** Same defaults and 5–50% threshold range as the Windows receiver. */
 data class PeerAlertSettings(val low: Boolean = true, val threshold: Int = 20, val full: Boolean = true)
 
 enum class PeerAlert { LOW, FULL }

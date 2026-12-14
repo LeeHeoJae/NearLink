@@ -91,6 +91,10 @@ pub fn directory() -> Result<PathBuf, String> {
         .ok_or(t("Couldn't find the user settings folder.").into())
 }
 
+/// Low battery threshold range, the same as the Android app's.
+pub const MIN_LOW_THRESHOLD: u8 = 5;
+pub const MAX_LOW_THRESHOLD: u8 = 50;
+
 pub fn load(directory: &Path) -> Result<Settings, String> {
     let text = match fs::read_to_string(directory.join("settings.json")) {
         Ok(text) => text,
@@ -99,15 +103,15 @@ pub fn load(directory: &Path) -> Result<Settings, String> {
         }
         Err(error) => return Err(tf("Couldn't read settings: {0}", &[&error])),
     };
-    let settings: Settings =
+    let mut settings: Settings =
         serde_json::from_str(&text).map_err(|e| tf("Check the settings file: {0}", &[&e]))?;
-    if settings.version != 1
-        || settings.low_threshold == 0
-        || settings.low_threshold > 90
-        || settings.peers.len() > 16
-    {
+    if settings.version != 1 || settings.peers.len() > 16 {
         return Err(t("Unsupported settings format. Check settings.json.").into());
     }
+    // Earlier versions allowed 1–90%; a saved value outside today's range moves to its nearest end.
+    settings.low_threshold = settings
+        .low_threshold
+        .clamp(MIN_LOW_THRESHOLD, MAX_LOW_THRESHOLD);
     let mut addresses = std::collections::HashSet::new();
     for peer in &settings.peers {
         if peer.address == 0 || peer.address >= (1 << 48) || !addresses.insert(peer.address) {
@@ -168,6 +172,20 @@ mod tests {
         changed.peers.push(changed.peers[0].clone());
         save(&root, &changed).unwrap();
         assert!(load(&root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn thresholds_from_the_older_range_are_clamped_not_rejected() {
+        let root = std::env::temp_dir().join(format!("nearlink-threshold-{}", std::process::id()));
+        for (saved, loaded) in [(0, 5), (1, 5), (5, 5), (20, 20), (50, 50), (90, 50)] {
+            let settings = Settings {
+                low_threshold: saved,
+                ..Settings::default()
+            };
+            save(&root, &settings).unwrap();
+            assert_eq!(load(&root).unwrap().low_threshold, loaded, "saved {saved}");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }
