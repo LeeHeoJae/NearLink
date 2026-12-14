@@ -2,6 +2,8 @@ package ae.heej.nearlink
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -12,6 +14,14 @@ import android.service.quicksettings.TileService
  * directly, so permission prompts, Bluetooth-off fixes and the countdown stay visible.
  */
 class PrepareTileService : TileService() {
+    companion object {
+        /** Asks the system to redraw the tile if it is shown, so it never claims an expired preparation. */
+        fun refresh(context: Context) {
+            try { requestListeningState(context, ComponentName(context, PrepareTileService::class.java)) }
+            catch (_: Exception) { }
+        }
+    }
+
     override fun onStartListening() {
         qsTile?.apply {
             state = if (BridgeStatus.state.value.preparationState == PreparationState.OPEN) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE

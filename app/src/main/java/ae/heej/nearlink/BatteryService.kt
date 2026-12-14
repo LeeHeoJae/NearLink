@@ -77,7 +77,7 @@ class BatteryService : Service() {
     private val preparationExpired = Runnable {
         readyUntil = 0L
         BridgeStatus.preparation(PreparationState.EXPIRED)
-        updateSharingNotification()
+        onPreparationChanged()
     }
 
     /** While prepared, the notification counts down the time left to add this device from another one. */
@@ -88,7 +88,11 @@ class BatteryService : Service() {
         else Notifications.connection(this, getString(R.string.notif_sharing_title), getString(R.string.notif_sharing_text))
     }
 
-    private fun updateSharingNotification() = Notifications.update(this, Notifications.SENDER_ID, sharingNotification())
+    /** Refreshes what shows the preparation outside the app: this notification and the Quick Settings tile. */
+    private fun onPreparationChanged() {
+        Notifications.update(this, Notifications.SENDER_ID, sharingNotification())
+        PrepareTileService.refresh(this)
+    }
     private val leaseExpired = Runnable {
         if (BridgeSession.savedPeer(this) != null) return@Runnable
         Log.i(TAG, "Peer heartbeat expired; stopping bridge")
@@ -113,7 +117,7 @@ class BatteryService : Service() {
             leaseHandler.removeCallbacks(preparationExpired)
             leaseHandler.postDelayed(preparationExpired, BleTimings.PREPARATION_WINDOW_MS)
             renewLease()
-            updateSharingNotification()
+            onPreparationChanged()
         }
         return if (BridgeSession.savedPeer(this) != null) START_STICKY else START_NOT_STICKY
     }
@@ -360,7 +364,7 @@ class BatteryService : Service() {
                             readyUntil = 0L
                             leaseHandler.removeCallbacks(preparationExpired)
                             BridgeStatus.preparation(PreparationState.ACCEPTED)
-                            updateSharingNotification()
+                            onPreparationChanged()
                             renewLease()
                             server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
                         } catch (e: Exception) {
@@ -554,6 +558,7 @@ class BatteryService : Service() {
         if (BridgeStatus.state.value.preparationState != PreparationState.EXPIRED) {
             BridgeStatus.preparation(PreparationState.IDLE)
         }
+        PrepareTileService.refresh(this)
         unregisterReceiver(bluetoothStateReceiver)
         closeBle()
         unregisterReceiver(receiver)
