@@ -54,6 +54,8 @@
     <string name="channel_alert_name">기기 배터리 알림</string>
     <string name="channel_alert_desc">연결한 기기의 배터리 부족과 충전 완료를 알려요.</string>
     <string name="summary_none">연결한 기기가 없어요.</string>
+    <string name="summary_device">%1$s %2$d%%</string>
+    <string name="summary_device_charging">%1$s %2$d%% · 충전 중</string>
     <string name="alert_full">배터리가 완전히 충전됐어요.</string>
     <string name="pair_timeout">기기 추가 시간이 초과됐어요. 상대 앱의 연결 준비를 확인하고 다시 시도해 주세요.</string>
     <string name="pair_not_completed">페어링이 완료되지 않았어요. 기기를 다시 추가해 주세요.</string>

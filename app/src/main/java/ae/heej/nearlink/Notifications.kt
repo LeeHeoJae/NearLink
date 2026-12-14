@@ -34,12 +34,14 @@ internal object Notifications {
         return Notification.Action.Builder(null, context.getString(R.string.stop_all_connections), intent).build()
     }
 
-    fun connection(context: Context, title: String, text: String): Notification {
+    /** With several [lines], the collapsed text joins them and the expanded view gives each its own line. */
+    fun connection(context: Context, title: String, text: String, lines: List<String> = emptyList()): Notification {
         ensureChannels(context)
         return Notification.Builder(context, CONNECTION_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(title)
             .setContentText(text)
+            .apply { if (lines.size > 1) style = Notification.BigTextStyle().bigText(lines.joinToString("\n")) }
             .setContentIntent(openApp(context))
             .addAction(stopAll(context))
             .setOnlyAlertOnce(true)
@@ -64,11 +66,17 @@ internal object Notifications {
     }
 }
 
-/** Summary for the receiving service: connected devices with their current reading. */
-internal fun BridgeSnapshot.receiverSummary(): UiText {
+/**
+ * Summary for the receiving service: one line per connected device with its current reading,
+ * marking devices that are charging, or a single line saying why none is shown.
+ */
+internal fun BridgeSnapshot.receiverSummary(): List<UiText> {
     val connected = peers.values.filter { it.receiveState == ReceiveState.CONNECTED && it.lastReading != null }
         .sortedBy { it.displayName }
-    if (connected.isNotEmpty()) return UiText.Raw(connected.joinToString(" · ") { "${it.displayName} ${it.lastReading!!.level}%" })
+    if (connected.isNotEmpty()) return connected.map {
+        val reading = it.lastReading!!
+        ui(if (reading.charging == true) R.string.summary_device_charging else R.string.summary_device, it.displayName, reading.level)
+    }
     val waiting = peers.values.count { it.receiveState != ReceiveState.STOPPED && it.receiveState != ReceiveState.SEND_ONLY }
-    return if (waiting > 0) UiText.Plural(R.plurals.summary_waiting, waiting) else ui(R.string.summary_none)
+    return listOf(if (waiting > 0) UiText.Plural(R.plurals.summary_waiting, waiting) else ui(R.string.summary_none))
 }

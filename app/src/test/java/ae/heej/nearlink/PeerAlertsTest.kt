@@ -51,12 +51,17 @@ class PeerAlertsTest {
 
     @Test fun receiverSummaryListsConnectedDevicesOnly() {
         val snapshot = BridgeSnapshot(peers = mapOf(
-            "a" to PeerSnapshot("a", "태블릿", ReceiveState.CONNECTED, lastReading = LastReading("a", "태블릿", 40, 1)),
-            "b" to PeerSnapshot("b", "휴대폰", ReceiveState.CONNECTED, lastReading = LastReading("b", "휴대폰", 85, 1), alias = "업무폰"),
+            "a" to PeerSnapshot("a", "태블릿", ReceiveState.CONNECTED, lastReading = LastReading("a", "태블릿", 40, 1, charging = true)),
+            "b" to PeerSnapshot("b", "휴대폰", ReceiveState.CONNECTED, lastReading = LastReading("b", "휴대폰", 85, 1, charging = false), alias = "업무폰"),
             "c" to PeerSnapshot("c", "꺼진 기기", ReceiveState.RETRYING, lastReading = LastReading("c", "꺼진 기기", 5, 1)),
+            "d" to PeerSnapshot("d", "시계", ReceiveState.CONNECTED, lastReading = LastReading("d", "시계", 60, 1)),
         ))
-        assertEquals(UiText.Raw("업무폰 85% · 태블릿 40%"), snapshot.receiverSummary())
-        assertEquals(UiText.Plural(R.plurals.summary_waiting, 1), BridgeSnapshot(peers = mapOf("c" to snapshot.peers["c"]!!)).receiverSummary())
-        assertEquals(ui(R.string.summary_none), BridgeSnapshot().receiverSummary())
+        assertEquals(listOf(
+            ui(R.string.summary_device, "시계", 60),
+            ui(R.string.summary_device, "업무폰", 85),
+            ui(R.string.summary_device_charging, "태블릿", 40),
+        ), snapshot.receiverSummary())
+        assertEquals(listOf(UiText.Plural(R.plurals.summary_waiting, 1)), BridgeSnapshot(peers = mapOf("c" to snapshot.peers["c"]!!)).receiverSummary())
+        assertEquals(listOf(ui(R.string.summary_none)), BridgeSnapshot().receiverSummary())
     }
 }

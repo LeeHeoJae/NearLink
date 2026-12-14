@@ -1,5 +1,6 @@
 package ae.heej.nearlink
 
+import android.app.Notification
 import android.app.Service
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.BluetoothAdapter
@@ -56,18 +57,21 @@ class ReceiverService : Service() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(bluetoothReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), Context.RECEIVER_EXPORTED)
         else registerReceiver(bluetoothReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         BridgeStatus.initialize(this)
-        startForeground(Notifications.RECEIVER_ID, receiverNotification(BridgeStatus.state.value.receiverSummary().resolve(this)))
+        startForeground(Notifications.RECEIVER_ID, receiverNotification(BridgeStatus.state.value.receiverSummary()))
         // The ongoing notification shows connected devices' latest levels, updated only when the summary changes.
         summaryJob = scope.launch {
             BridgeStatus.state.map { it.receiverSummary() }.distinctUntilChanged().collect { summary ->
-                Notifications.update(this@ReceiverService, Notifications.RECEIVER_ID, receiverNotification(summary.resolve(this@ReceiverService)))
+                Notifications.update(this@ReceiverService, Notifications.RECEIVER_ID, receiverNotification(summary))
             }
         }
     }
 
     private val scope = MainScope()
     private var summaryJob: Job? = null
-    private fun receiverNotification(summary: String) = Notifications.connection(this, getString(R.string.receiver_title), summary)
+    private fun receiverNotification(summary: List<UiText>): Notification {
+        val lines = summary.map { it.resolve(this) }
+        return Notifications.connection(this, getString(R.string.receiver_title), lines.joinToString(", "), lines)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val address = intent?.getStringExtra("address")?.uppercase(java.util.Locale.ROOT)
