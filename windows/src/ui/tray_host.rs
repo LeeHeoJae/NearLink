@@ -6,6 +6,8 @@ impl App {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.host,
             uID: 1,
+            // With NOTIFYICON_VERSION_4 the shell shows szTip only when this flag stays set.
+            uFlags: NIF_SHOWTIP,
             ..Default::default()
         }
     }
@@ -13,10 +15,12 @@ impl App {
     pub(super) unsafe fn add_tray(&mut self) -> windows::core::Result<()> {
         let artwork = self.current_tray_artwork();
         let icon = artwork.create()?;
+        let tip = self.current_tray_tip();
         let mut data = self.tray_data();
-        data.uFlags = NIF_ICON | NIF_MESSAGE;
+        data.uFlags |= NIF_ICON | NIF_MESSAGE | NIF_TIP;
         data.uCallbackMessage = TRAY;
         data.hIcon = icon;
+        copy_wide(&mut data.szTip, &tip);
         if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
             let _ = DestroyIcon(icon);
             return Err(windows::core::Error::from_thread());
@@ -26,6 +30,7 @@ impl App {
             let _ = DestroyIcon(old);
         }
         self.tray_artwork = Some(artwork);
+        self.tray_tip = tip;
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
         self.tray_freshness_timer(artwork);
@@ -42,6 +47,10 @@ impl App {
         Artwork::current(theme::tray_color(&self.theme), level)
     }
 
+    pub(super) fn current_tray_tip(&self) -> String {
+        crate::tray::tooltip(self.model.lock().unwrap().peers.values())
+    }
+
     pub(super) unsafe fn tray_freshness_timer(&self, artwork: Artwork) {
         // Only a displayed number needs an expiry wake-up while all windows are closed.
         if artwork.level.is_some() {
@@ -53,23 +62,37 @@ impl App {
 
     pub(super) unsafe fn update_tray_icon(&mut self) {
         let artwork = self.current_tray_artwork();
-        if self.tray_artwork == Some(artwork) {
+        let tip = self.current_tray_tip();
+        let mut data = self.tray_data();
+        let mut icon = None;
+        if self.tray_artwork != Some(artwork)
+            && let Ok(created) = artwork.create()
+        {
+            data.uFlags |= NIF_ICON;
+            data.hIcon = created;
+            icon = Some(created);
+        }
+        let tip_changed = self.tray_tip != tip;
+        if tip_changed {
+            data.uFlags |= NIF_TIP;
+            copy_wide(&mut data.szTip, &tip);
+        }
+        if icon.is_none() && !tip_changed {
             return;
         }
-        let Ok(icon) = artwork.create() else {
-            return;
-        };
-        let mut data = self.tray_data();
-        data.uFlags = NIF_ICON;
-        data.hIcon = icon;
         if Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() {
-            let old = std::mem::replace(&mut self.tray_icon, icon);
-            self.tray_artwork = Some(artwork);
-            if !old.is_invalid() {
-                let _ = DestroyIcon(old);
+            if let Some(icon) = icon {
+                let old = std::mem::replace(&mut self.tray_icon, icon);
+                self.tray_artwork = Some(artwork);
+                if !old.is_invalid() {
+                    let _ = DestroyIcon(old);
+                }
+                self.tray_freshness_timer(artwork);
             }
-            self.tray_freshness_timer(artwork);
-        } else {
+            if tip_changed {
+                self.tray_tip = tip;
+            }
+        } else if let Some(icon) = icon {
             let _ = DestroyIcon(icon);
         }
     }
@@ -90,7 +113,7 @@ impl App {
         // A new balloon replaces the previous one; callers that announce an update set this again.
         self.update_balloon = false;
         let mut data = self.tray_data();
-        data.uFlags = NIF_INFO;
+        data.uFlags |= NIF_INFO;
         data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
         copy_wide(&mut data.szInfoTitle, title);
         copy_wide(&mut data.szInfo, message);

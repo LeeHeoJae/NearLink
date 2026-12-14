@@ -1,6 +1,9 @@
 //! Monochrome tray artwork, rasterized at the shell's small-icon size.
 #![allow(unsafe_op_in_unsafe_fn)]
-use crate::model::{Peer, State};
+use crate::{
+    i18n::{t, tn},
+    model::{Peer, State, fit_lines},
+};
 use windows::{
     Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
     core::w,
@@ -21,6 +24,47 @@ pub fn live_level(peer: &Peer) -> Option<u8> {
 /// The lowest level among peers that currently have a fresh, displayable number.
 pub fn lowest_level<'a>(peers: impl IntoIterator<Item = &'a Peer>) -> Option<u8> {
     peers.into_iter().filter_map(live_level).min()
+}
+
+/// Longest tooltip the shell accepts: `szTip` holds 128 UTF-16 units including the NUL.
+pub const TOOLTIP_LIMIT: usize = 127;
+
+/// One tooltip line per device. A live reading shows its level; any other reading says why
+/// it may not be current, so the tooltip never presents an old level as live.
+fn tooltip_line(peer: &Peer) -> String {
+    let label = peer.saved.label();
+    if let Some(level) = live_level(peer) {
+        let badge = peer.charge_badge();
+        return if badge.is_empty() {
+            format!("{label} {level}%")
+        } else {
+            format!("{label} {level}% · {badge}")
+        };
+    }
+    let reason = match peer.state {
+        State::Stopped => t("Receiving stopped"),
+        State::Retrying => t("Disconnected"),
+        State::Connected if peer.stale() => t("Outdated"),
+        state => state.text(),
+    };
+    match peer.level {
+        Some(level) if peer.updated.is_some() => format!("{label} {level}% · {reason}"),
+        _ => format!("{label} · {reason}"),
+    }
+}
+
+/// The tray icon's hover text and accessible name: the app, then each device's battery.
+pub fn tooltip<'a>(peers: impl IntoIterator<Item = &'a Peer>) -> String {
+    let lines: Vec<_> = peers.into_iter().map(tooltip_line).collect();
+    if lines.is_empty() {
+        return format!("NearLink\n{}", t("No connected devices"));
+    }
+    fit_lines(
+        "NearLink",
+        &lines,
+        &|n| tn("and {0} more device", "and {0} more devices", n),
+        TOOLTIP_LIMIT,
+    )
 }
 
 #[cfg(test)]
@@ -289,5 +333,60 @@ impl Artwork {
         let _ = DeleteDC(dc);
         let _ = DeleteObject(bitmap.into());
         result
+    }
+}
+
+#[cfg(test)]
+mod tooltip_tests {
+    use super::*;
+    use crate::config::SavedPeer;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn tooltip_lists_live_levels_and_explains_the_rest() {
+        let peer = |address, name: &str, level: Option<u8>, state| {
+            let mut peer = Peer::new(SavedPeer::new(address, name.into(), false));
+            peer.level = level;
+            peer.updated = level.map(|_| SystemTime::now());
+            peer.state = state;
+            peer
+        };
+        assert_eq!(tooltip([]), "NearLink\nNo connected devices");
+        let mut charging = peer(1, "Phone", Some(73), State::Connected);
+        charging.charging = Some(true);
+        let stale = {
+            let mut stale = peer(2, "Tablet", Some(40), State::Connected);
+            stale.updated = Some(SystemTime::now() - Duration::from_secs(901));
+            stale
+        };
+        let peers = [
+            charging,
+            stale,
+            peer(3, "Watch", Some(12), State::Retrying),
+            peer(4, "Spare", None, State::Connecting),
+            peer(5, "Old", Some(90), State::Stopped),
+        ];
+        assert_eq!(
+            tooltip(&peers),
+            "NearLink\nPhone 73% · Charging\nTablet 40% · Outdated\nWatch 12% · Disconnected\n\
+             Spare · Connecting\nOld 90% · Receiving stopped"
+        );
+    }
+
+    #[test]
+    fn tooltip_fits_the_shell_limit_with_many_long_names() {
+        let peers: Vec<_> = (1..=16)
+            .map(|address| {
+                let mut peer = Peer::new(SavedPeer::new(address, "가".repeat(40), false));
+                peer.level = Some(50);
+                peer.updated = Some(SystemTime::now());
+                peer.state = State::Connected;
+                peer
+            })
+            .collect();
+        let text = tooltip(&peers);
+        assert!(text.encode_utf16().count() <= TOOLTIP_LIMIT);
+        assert!(text.starts_with("NearLink\n"));
+        assert!(text.ends_with("more devices"));
     }
 }

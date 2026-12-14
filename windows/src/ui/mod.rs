@@ -128,6 +128,8 @@ struct App {
     icon: HICON,
     tray_icon: HICON,
     tray_artwork: Option<Artwork>,
+    /// Hover text the tray icon shows now, so it is only sent to the shell when it changes.
+    tray_tip: String,
     instance: HINSTANCE,
     taskbar_message: u32,
     model: Shared,
@@ -244,6 +246,7 @@ pub fn run() -> Result<(), String> {
             icon,
             tray_icon: HICON::default(),
             tray_artwork: None,
+            tray_tip: String::new(),
             instance,
             taskbar_message: RegisterWindowMessageW(w!("TaskbarCreated")),
             model,
