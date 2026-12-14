@@ -399,19 +399,21 @@ private fun PreparationFeedback(status: BridgeSnapshot) {
         else -> stringResource(R.string.prep_idle)
     }
     StatusText(title, status.sendState == SendState.ERROR)
+    val expiredHintShown = status.sendState != SendState.ERROR && (status.preparationState == PreparationState.EXPIRED ||
+        (status.preparationState == PreparationState.OPEN && seconds == 0L))
     if (status.preparationState == PreparationState.OPEN && seconds > 0L && status.sendState == SendState.ADVERTISING) {
         // Keep the ticking value outside the live region so TalkBack announces the state, not every second.
         Text(stringResource(R.string.time_left, seconds / 60, seconds % 60), style = MaterialTheme.typography.titleMedium)
         SecondaryText(stringResource(R.string.prep_ready_hint))
-    } else if (status.sendState != SendState.ERROR && (status.preparationState == PreparationState.EXPIRED ||
-        (status.preparationState == PreparationState.OPEN && seconds == 0L))) {
+    } else if (expiredHintShown) {
         SecondaryText(stringResource(R.string.prep_expired_hint))
     } else if (status.sendState == SendState.WAITING_FOR_BLUETOOTH) {
         SecondaryText(stringResource(R.string.prep_bt_hint))
     } else if (status.preparationState == PreparationState.ACCEPTED && status.sendState != SendState.ERROR) {
         SecondaryText(stringResource(R.string.prep_accepted_hint))
     }
-    status.sendDetail?.let { SecondaryText(it.asString()) }
+    // The service's own "preparation is over" notice would repeat the hint above.
+    status.sendDetail?.takeUnless { expiredHintShown && it == ui(R.string.send_prep_expired) }?.let { SecondaryText(it.asString()) }
 }
 
 @Composable
