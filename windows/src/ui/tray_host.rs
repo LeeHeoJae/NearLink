@@ -48,7 +48,13 @@ impl App {
     }
 
     pub(super) fn current_tray_tip(&self) -> String {
-        crate::tray::tooltip(self.model.lock().unwrap().peers.values())
+        let model = self.model.lock().unwrap();
+        // The device behind the icon's number comes first.
+        let main = match model.settings.tray_peer {
+            None if model.settings.tray_lowest => crate::tray::lowest_peer(model.peers.values()),
+            main => main,
+        };
+        crate::tray::tooltip(model.peers.values(), main)
     }
 
     pub(super) unsafe fn tray_freshness_timer(&self, artwork: Artwork) {

@@ -26,6 +26,15 @@ pub fn lowest_level<'a>(peers: impl IntoIterator<Item = &'a Peer>) -> Option<u8>
     peers.into_iter().filter_map(live_level).min()
 }
 
+/// The device whose number `lowest_level` shows, so the tooltip can name it first.
+pub fn lowest_peer<'a>(peers: impl IntoIterator<Item = &'a Peer>) -> Option<u64> {
+    peers
+        .into_iter()
+        .filter_map(|peer| live_level(peer).map(|level| (level, peer.saved.address)))
+        .min()
+        .map(|(_, address)| address)
+}
+
 /// Longest tooltip the shell accepts: `szTip` holds 128 UTF-16 units including the NUL.
 pub const TOOLTIP_LIMIT: usize = 127;
 
@@ -54,7 +63,10 @@ fn tooltip_line(peer: &Peer) -> String {
 }
 
 /// The tray icon's hover text and accessible name: the app, then each device's battery.
-pub fn tooltip<'a>(peers: impl IntoIterator<Item = &'a Peer>) -> String {
+/// The main device chosen for the tray icon comes first, so it survives when lines are cut.
+pub fn tooltip<'a>(peers: impl IntoIterator<Item = &'a Peer>, main: Option<u64>) -> String {
+    let mut peers: Vec<_> = peers.into_iter().collect();
+    peers.sort_by_key(|peer| Some(peer.saved.address) != main);
     let lines: Vec<_> = peers.into_iter().map(tooltip_line).collect();
     if lines.is_empty() {
         return format!("NearLink\n{}", t("No connected devices"));
@@ -89,7 +101,9 @@ mod tests {
             live(3, 5, State::Retrying),
         ];
         assert_eq!(lowest_level(&peers), Some(42));
+        assert_eq!(lowest_peer(&peers), Some(2));
         assert_eq!(lowest_level(&peers[2..]), None);
+        assert_eq!(lowest_peer(&peers[2..]), None);
     }
 
     #[test]
@@ -351,7 +365,7 @@ mod tooltip_tests {
             peer.state = state;
             peer
         };
-        assert_eq!(tooltip([]), "NearLink\nNo connected devices");
+        assert_eq!(tooltip([], None), "NearLink\nNo connected devices");
         let mut charging = peer(1, "Phone", Some(73), State::Connected);
         charging.charging = Some(true);
         let stale = {
@@ -367,8 +381,13 @@ mod tooltip_tests {
             peer(5, "Old", Some(90), State::Stopped),
         ];
         assert_eq!(
-            tooltip(&peers),
+            tooltip(&peers, None),
             "NearLink\nPhone 73% · Charging\nTablet 40% · Outdated\nWatch 12% · Disconnected\n\
+             Spare · Connecting\nOld 90% · Receiving stopped"
+        );
+        assert_eq!(
+            tooltip(&peers, Some(3)),
+            "NearLink\nWatch 12% · Disconnected\nPhone 73% · Charging\nTablet 40% · Outdated\n\
              Spare · Connecting\nOld 90% · Receiving stopped"
         );
     }
@@ -384,8 +403,12 @@ mod tooltip_tests {
                 peer
             })
             .collect();
-        let text = tooltip(&peers);
+        let text = tooltip(&peers, None);
         assert!(text.encode_utf16().count() <= TOOLTIP_LIMIT);
+        // A main device listed last in address order still appears before the cut.
+        let mut named = peers;
+        named[15].saved.name = "Main".into();
+        assert!(tooltip(&named, Some(16)).starts_with("NearLink\nMain 50%"));
         assert!(text.starts_with("NearLink\n"));
         assert!(text.ends_with("more devices"));
     }
