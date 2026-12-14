@@ -135,6 +135,10 @@ impl App {
                 );
                 self.place(alerts, 20, 54, 205, 28);
                 set_checked(alerts, settings.notifications);
+                // Screen readers name an edit box after the static text just before it; the
+                // checkbox beside it is not one, so a hidden label gives the box its name.
+                let name = self.control(hwnd, w!("STATIC"), t("Low battery threshold (%)"), WINDOW_STYLE::default(), 305);
+                let _ = ShowWindow(name, SW_HIDE);
                 input = self.control(
                     hwnd,
                     w!("EDIT"),

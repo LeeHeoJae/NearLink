@@ -188,13 +188,25 @@ impl Peer {
         }
     }
 
+    /// The list item's screen reader name. Before any reading it names the device and its state
+    /// once, instead of repeating "Unknown" for the level, the charge and the time.
     pub fn accessible_text(&self) -> String {
+        if self.level.is_none() || self.updated.is_none() {
+            return tf(
+                "{0} · {1} · No battery reading yet",
+                &[&self.saved.label(), &self.status_text()],
+            );
+        }
+        let charge = match self.charge_text() {
+            text if text == t("Unknown") => t("Charging status unknown"),
+            text => text,
+        };
         tf(
             "{0} · {1} · {2} · {3} · Last received {4}",
             &[
                 &self.saved.label(),
                 &self.battery_text(),
-                &self.charge_text(),
+                &charge,
                 &self.status_text(),
                 &self.age_text(),
             ],
@@ -371,7 +383,7 @@ mod tests {
     fn freshness_is_distinct_from_connection_and_always_exposed_as_text() {
         let mut peer = Peer::new(SavedPeer::new(1, "Tablet".into(), false));
         assert!(!peer.stale());
-        assert!(peer.accessible_text().contains(t("Not received yet")));
+        assert_eq!(peer.accessible_text(), "Tablet · Connecting · No battery reading yet");
         peer.level = Some(73);
         peer.state = State::Connected;
         peer.updated = Some(SystemTime::now() - std::time::Duration::from_secs(901));
@@ -381,6 +393,8 @@ mod tests {
         assert!(peer.status_text().contains("Disconnected"));
         peer.updated = Some(SystemTime::now());
         assert!(peer.status_text().contains("Last value"));
+        assert!(peer.accessible_text().contains("Charging status unknown"));
+        assert!(!peer.accessible_text().contains("Unknown"));
         peer.state = State::Stopped;
         assert!(peer.accessible_text().contains(t("Receiving stopped")));
     }
