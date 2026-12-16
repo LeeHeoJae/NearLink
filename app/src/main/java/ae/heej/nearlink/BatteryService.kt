@@ -344,7 +344,8 @@ class BatteryService : Service() {
                         }
                         if (responseNeeded) server?.sendResponse(device, requestId,
                             if (accepted) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE, 0, null)
-                        Log.i(TAG, "session write kind=${packet?.kind} accepted=$accepted generation=$generation")
+                        if (accepted) Log.i(TAG, "session write kind=${packet?.kind} accepted=true generation=$generation")
+                        else Log.w(TAG, "session write refused kind=${packet?.kind} authenticated=$authenticated generation=$generation")
                         if (accepted && packet?.kind == SessionHandshake.ACK) notifySubscribers()
                         return@post
                     }
@@ -398,7 +399,12 @@ class BatteryService : Service() {
                             }
                             if (BridgeSession.savedPeers(this@BatteryService).isEmpty()) stopSelf()
                         }, BleTimings.PEER_REMOVAL_DELAY_MS)
-                    } else if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null)
+                    } else {
+                        Log.w(TAG, "control request rejected peer=${diagnosticPeer(device)} reason=" +
+                            BridgeControl.rejectionReason(value, valid, current, android.os.SystemClock.elapsedRealtime() < readyUntil) +
+                            " bonded=${device.bondState == BluetoothDevice.BOND_BONDED}")
+                        if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null)
+                    }
                 } catch (e: SecurityException) { Log.e(TAG, "Handshake failed", e) }
             }
         }
@@ -413,7 +419,7 @@ class BatteryService : Service() {
             }
             val result = when {
                 value == null -> BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
-                !isAuthorizedPeer(device) -> BluetoothGatt.GATT_FAILURE
+                !isAuthorizedPeer(device) -> { logUnauthorized(device, "read"); BluetoothGatt.GATT_FAILURE }
                 offset !in 0..value.size -> BluetoothGatt.GATT_INVALID_OFFSET
                 else -> BluetoothGatt.GATT_SUCCESS
             }
@@ -520,6 +526,14 @@ class BatteryService : Service() {
                 Log.e(TAG, "notify denied", e)
             }
         }
+    }
+
+    /** Explains a refusal that the peer only sees as a generic GATT failure. Logged at warning level because release builds drop info logs. */
+    private fun logUnauthorized(device: BluetoothDevice, request: String) {
+        try {
+            Log.w(TAG, "$request refused peer=${diagnosticPeer(device)} bonded=${device.bondState == BluetoothDevice.BOND_BONDED} " +
+                "saved=${BridgeSession.contains(this, device.address)}")
+        } catch (_: SecurityException) { Log.w(TAG, "$request refused peer=${diagnosticPeer(device)} (Bluetooth permission missing)") }
     }
 
     private fun isAuthorizedPeer(device: BluetoothDevice): Boolean = try {

@@ -36,6 +36,15 @@ class BridgeControlTest {
         assertEquals(BridgeControl.Command.REJECT, BridgeControl.accept(byteArrayOf(3), false, true, false))
     }
 
+    @Test fun rejectionReasonNamesWhyARequestWasRefused() {
+        assertEquals("link is not an authenticated bonded write", BridgeControl.rejectionReason(byteArrayOf(5), false, true, true))
+        assertEquals("malformed command length=0", BridgeControl.rejectionReason(byteArrayOf(), true, true, true))
+        assertEquals("unknown command=6", BridgeControl.rejectionReason(byteArrayOf(6), true, true, true))
+        assertEquals("peer is not saved on this device and preparation is not open",
+            BridgeControl.rejectionReason(byteArrayOf(5), true, false, false))
+        assertEquals("command=2 needs a current peer", BridgeControl.rejectionReason(byteArrayOf(2), true, false, true))
+    }
+
     @Test fun receiverOnlyJoinRequiresPreparationOrAnExistingAuthenticatedPeer() {
         assertEquals(BridgeControl.Command.JOIN_RECEIVER, BridgeControl.accept(byteArrayOf(5), true, false, true))
         assertEquals(BridgeControl.Command.JOIN_RECEIVER, BridgeControl.accept(byteArrayOf(5), true, true, false))

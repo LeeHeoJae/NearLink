@@ -15,4 +15,16 @@ internal object BridgeControl {
             else -> Command.REJECT
         }
     }
+
+    /**
+     * Why [accept] refused a request, for the log. Contains no addresses or values. Release builds
+     * strip info logs, so the caller logs this at warning level.
+     */
+    fun rejectionReason(value: ByteArray, authenticated: Boolean, currentPeer: Boolean, prepared: Boolean): String = when {
+        !authenticated -> "link is not an authenticated bonded write"
+        value.size != 1 -> "malformed command length=${value.size}"
+        value[0].toInt() !in 1..5 -> "unknown command=${value[0].toInt()}"
+        currentPeer || prepared -> "command=${value[0].toInt()} needs a current peer"
+        else -> "peer is not saved on this device and preparation is not open"
+    }
 }
