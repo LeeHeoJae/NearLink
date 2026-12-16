@@ -20,7 +20,10 @@ impl App {
             list,
             LVM_SETEXTENDEDLISTVIEWSTYLE,
             WPARAM(0),
-            LPARAM((LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP) as isize),
+            // No LVS_EX_LABELTIP: the item text is the long screen-reader string, so the label tip
+            // would pop up on every hover, repeat what the owner-drawn row already shows, and sit
+            // half behind the topmost quick view.
+            LPARAM((LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize),
         );
         let mut name = wide(t("Device Battery"));
         let column = LVCOLUMNW {
