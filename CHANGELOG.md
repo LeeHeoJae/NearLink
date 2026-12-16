@@ -22,6 +22,7 @@ All notable changes to NearLink are listed here. The format follows
 
 ### Changed
 
+- Windows now tells you when an Android device refuses to register this PC, which used to look like a generic failure that asked you to update the Android app. It asks you to tap "Prepare to connect" on Android and retries every 30 seconds instead of backing off to a minute, so the PC reconnects as soon as the device is prepared.
 - The Android app logs why it refused a control request or a read from a peer at warning level, so the reason is visible in release builds too. Logs hold no Bluetooth addresses or battery values.
 - The Windows low battery threshold range is now 5–50%, the same as the Android app. A saved threshold outside that range is moved to the nearest end instead of making the settings file fail to load.
 - Initial reconnect attempts use the balanced BLE scan mode.

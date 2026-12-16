@@ -47,7 +47,7 @@ The app follows the Windows display language: Korean when it is Korean, English 
 - Device search runs only in the Add device window and stops when the search ends, the window closes or the app exits.
 - One worker thread per device waits for GATT change notifications. It doesn't poll the battery repeatedly.
 - Each connection attempt owns a keep-alive GATT session and releases it on retry, stop and exit. On exit all device tasks are canceled and the single-instance lock is released after cleanup finishes.
-- While connected, the registration and server session are checked every 30 seconds. On failure it retries with 1→2→4→… up to 60 seconds.
+- While connected, the registration and server session are checked every 30 seconds. On failure it retries with 1→2→4→… up to 60 seconds. If the device refuses to register this PC, it says so and retries every 30 seconds, so tapping "Prepare to connect" on Android reconnects it without further action.
 - GATT operations run in order per device and are canceled after 20 seconds. The first-pairing limit is 60 seconds.
 - When a server service change, disconnection or session change is detected, event registrations and old handles are released and it reconnects.
 - Closing the window stops the redraw timer. A small amount of UI resources is kept for reopening.

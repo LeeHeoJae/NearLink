@@ -139,6 +139,7 @@ pub const KO: &[(&str, &str)] = &[
     ("Timed out. Check that the device is prepared to connect and that Bluetooth is on.", "응답 시간이 지났어요. 기기의 연결 준비와 블루투스를 확인해 주세요."),
     ("Unsupported battery data.", "지원하지 않는 배터리 데이터예요."),
     ("The device rejected the request. Update Android NearLink and tap Prepare to connect.", "기기가 요청을 거절했어요. Android NearLink를 업데이트하고 연결 준비를 눌러 주세요."),
+    ("The device didn't accept this PC. On Android, tap Prepare to connect. If it still fails, update Android NearLink, or remove the device in Windows Bluetooth settings and add it again.", "기기가 이 PC를 받아들이지 않았어요. Android에서 연결 준비를 눌러 주세요. 그래도 안 되면 Android NearLink를 업데이트하거나, Windows 블루투스 설정에서 기기를 제거한 뒤 다시 추가해 주세요."),
     ("Couldn't read battery info.", "배터리 정보를 읽지 못했어요."),
     ("Couldn't find the latest NearLink battery service. Update the Android app.", "최신 NearLink 배터리 서비스를 찾지 못했어요. Android 앱을 업데이트해 주세요."),
     ("Couldn't enable battery change notifications.", "배터리 변경 알림을 설정하지 못했어요."),

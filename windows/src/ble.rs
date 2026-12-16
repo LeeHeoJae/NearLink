@@ -40,6 +40,22 @@ fn pairing_failure(text: &str) -> Error {
     Error::new(PAIRING_REQUIRED, text)
 }
 
+// The device is reachable and encrypted, but answered the registration request with a GATT
+// error: it doesn't know this PC. Only Android can fix that, so say so instead of "update".
+const NOT_REGISTERED: HRESULT = HRESULT(0x8004A002u32 as i32);
+
+/// Android's "Prepare to connect" lasts two minutes and can start at any moment, so keep a
+/// steady pace instead of backing off to a minute.
+const NOT_REGISTERED_RETRY_SECS: u64 = 30;
+
+fn retry_wait(code: HRESULT, backoff: u64) -> u64 {
+    if code == NOT_REGISTERED {
+        NOT_REGISTERED_RETRY_SECS
+    } else {
+        backoff
+    }
+}
+
 fn check_pairing_result(status: DevicePairingResultStatus) -> Result<()> {
     if status == DevicePairingResultStatus::Paired
         || status == DevicePairingResultStatus::AlreadyPaired
@@ -142,21 +158,50 @@ fn bytes(buffer: &IBuffer) -> Result<Vec<u8>> {
     Ok(value)
 }
 
-fn write(characteristic: &GattCharacteristic, value: &[u8], stop: &AtomicBool) -> Result<()> {
+fn write_result(
+    characteristic: &GattCharacteristic,
+    value: &[u8],
+    stop: &AtomicBool,
+) -> Result<GattWriteResult> {
     let writer = DataWriter::new()?;
     writer.WriteBytes(value)?;
-    let result = wait(
+    wait(
         characteristic.WriteValueWithResultAndOptionAsync(
             &writer.DetachBuffer()?,
             GattWriteOption::WriteWithResponse,
         )?,
         stop,
         OPERATION_TIMEOUT_SECS,
-    )?;
-    if result.Status()? != GattCommunicationStatus::Success {
-        return Err(failure(
-            t("The device rejected the request. Update Android NearLink and tap Prepare to connect."),
-        ));
+    )
+}
+
+fn rejected() -> Error {
+    failure(t("The device rejected the request. Update Android NearLink and tap Prepare to connect."))
+}
+
+fn write(characteristic: &GattCharacteristic, value: &[u8], stop: &AtomicBool) -> Result<()> {
+    if write_result(characteristic, value, stop)?.Status()? != GattCommunicationStatus::Success {
+        return Err(rejected());
+    }
+    Ok(())
+}
+
+fn join_failure(status: GattCommunicationStatus) -> Error {
+    if status == GattCommunicationStatus::ProtocolError {
+        Error::new(
+            NOT_REGISTERED,
+            t("The device didn't accept this PC. On Android, tap Prepare to connect. If it still fails, update Android NearLink, or remove the device in Windows Bluetooth settings and add it again."),
+        )
+    } else {
+        rejected()
+    }
+}
+
+/// Registers this PC as a receiver. A GATT error here means the device refused this PC.
+fn join_receiver(control: &GattCharacteristic, stop: &AtomicBool) -> Result<()> {
+    let status = write_result(control, &[protocol::JOIN_RECEIVER], stop)?.Status()?;
+    if status != GattCommunicationStatus::Success {
+        return Err(join_failure(status));
     }
     Ok(())
 }
@@ -438,7 +483,7 @@ fn connection(
     let level_char = characteristic(&service, protocol::LEVEL, stop)?;
     let status_char = characteristic(&service, protocol::STATUS, stop)?;
     set_state(shared, address, State::Reading, "", wake);
-    write(&control, &[protocol::JOIN_RECEIVER], stop)?;
+    join_receiver(&control, stop)?;
     let request = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -485,7 +530,7 @@ fn connection(
                 if !verified {
                     return Err(failure(t("The battery notification didn't arrive. Reconnecting.")));
                 }
-                write(&control, &[protocol::JOIN_RECEIVER], stop)?;
+                join_receiver(&control, stop)?;
                 if protocol::ready(&read(&session, stop)?, request, Some(epoch)).is_none() {
                     return Err(failure(t("The device's battery service restarted.")));
                 }
@@ -613,20 +658,24 @@ impl Engine {
                 if started.elapsed() > Duration::from_secs(90) {
                     delay = 1;
                 }
+                let wait_secs = retry_wait(
+                    result.as_ref().err().map_or(HRESULT(0), |e| e.code()),
+                    delay,
+                );
                 let detail = result
                     .err()
-                    .map(|e| e.to_string())
+                    .map(|e| if e.code() == NOT_REGISTERED { e.message() } else { e.to_string() })
                     .unwrap_or_else(|| t("The connection was lost.").into());
                 set_state(
                     &shared,
                     address,
                     State::Retrying,
-                    &tf("{0} Retrying in {1} s.", &[&detail, &delay]),
+                    &tf("{0} Retrying in {1} s.", &[&detail, &wait_secs]),
                     &wake,
                 );
                 // Drop old callback messages before waiting; Stop still has an atomic flag.
                 while rx.try_recv().is_ok() {}
-                let retry = Instant::now() + Duration::from_secs(delay);
+                let retry = Instant::now() + Duration::from_secs(wait_secs);
                 while !stop.load(Ordering::Acquire) && Instant::now() < retry {
                     let _ = rx.recv_timeout(retry.saturating_duration_since(Instant::now()));
                 }
@@ -800,6 +849,26 @@ mod tests {
             assert!(error.message().contains(t("Battery service discovery failed")));
             assert_ne!(error.code(), PAIRING_REQUIRED);
         }
+    }
+
+    #[test]
+    fn a_refused_registration_is_told_apart_and_retried_at_a_steady_pace() {
+        let refused = join_failure(GattCommunicationStatus::ProtocolError);
+        assert_eq!(refused.code(), NOT_REGISTERED);
+        assert!(refused.message().contains("Prepare to connect"));
+        assert_ne!(refused.code(), PAIRING_REQUIRED);
+        // Other failures keep the generic message and the growing backoff.
+        for status in [
+            GattCommunicationStatus::Unreachable,
+            GattCommunicationStatus::AccessDenied,
+        ] {
+            let error = join_failure(status);
+            assert_ne!(error.code(), NOT_REGISTERED);
+            assert!(error.message().contains("rejected the request"));
+        }
+        assert_eq!(retry_wait(NOT_REGISTERED, 60), NOT_REGISTERED_RETRY_SECS);
+        assert_eq!(retry_wait(NOT_REGISTERED, 1), NOT_REGISTERED_RETRY_SECS);
+        assert_eq!(retry_wait(HRESULT(0x80004005u32 as i32), 8), 8);
     }
 
     #[test]
