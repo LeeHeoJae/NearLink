@@ -1,0 +1,252 @@
+import { Ui, Command } from "theme.slint";
+import { AppButton } from "controls.slint";
+import { Device, DeviceList } from "devices.slint";
+import { AddDialog, NicknameDialog, SettingsDialog, RemoveDialog } from "dialogs.slint";
+
+export { Ui, Command, Device, AddDialog, NicknameDialog, SettingsDialog, RemoveDialog }
+
+export component MainWindow inherits Window {
+    in property <[Device]> devices;
+    in property <bool> preview;
+    /// App-level message shown while no device is selected.
+    in property <string> message;
+    /// Minimum size, already capped to the monitor's work area.
+    in property <length> least-width: 600px;
+    in property <length> least-height: 480px;
+    in-out property <int> current <=> list.current;
+
+    // Short windows drop the explanations first, then fold the actions into a menu.
+    property <bool> compact: root.height < 470px * Ui.scale;
+    property <bool> menu-actions: root.height < 370px * Ui.scale;
+    property <bool> can-stop: list.has-current && !root.devices[root.current].stopped;
+
+    title: root.preview ? Ui.t("NearLink · Preview") : "NearLink";
+    default-font-family: "Segoe UI";
+    default-font-size: 13px * Ui.scale;
+    background: Ui.background;
+    min-width: root.least-width;
+    min-height: root.least-height;
+    preferred-width: 720px * Ui.scale;
+    preferred-height: 728px * Ui.scale;
+
+    public function focus-start() { add.focus(); }
+
+    forward-focus: add;
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (!event.modifiers.alt || event.modifiers.control) { return reject; }
+            if (Ui.hit(add.text, event.text)) { Ui.run(Command.add); return accept; }
+            if (Ui.hit(settings.text, event.text)) { Ui.run(Command.settings); return accept; }
+            if (!list.has-current) { return reject; }
+            if (Ui.hit(Ui.t("Device a&ctions"), event.text)) { list.show-menu(32px, 32px); return accept; }
+            if (Ui.hit(Ui.t("&Reconnect"), event.text)) { Ui.run(Command.reconnect); return accept; }
+            if (Ui.hit(Ui.t("&Nickname"), event.text)) { Ui.run(Command.nickname); return accept; }
+            if (Ui.hit(Ui.t("Re&move from list"), event.text)) { Ui.run(Command.forget); return accept; }
+            if (root.can-stop && Ui.hit(Ui.t("&Stop receiving"), event.text)) { Ui.run(Command.stop); return accept; }
+            return reject;
+        }
+
+        VerticalLayout {
+            // Positioned, so the window's height never depends on what is hidden in short windows.
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            padding-top: (root.compact ? 12px : 20px) * Ui.scale;
+            padding-bottom: 16px * Ui.scale;
+            spacing: 12px * Ui.scale;
+
+            VerticalLayout {
+                padding-left: 24px * Ui.scale;
+                padding-right: 24px * Ui.scale;
+                spacing: 6px * Ui.scale;
+                Text {
+                    text: Ui.t("Device Battery");
+                    font-size: 24px * Ui.scale;
+                    font-weight: 600;
+                    color: Ui.text;
+                }
+
+                if !root.compact: Text {
+                    text: Ui.t("Check the battery of nearby phones and tablets.");
+                    font-size: Ui.body;
+                    color: Ui.text;
+                    overflow: elide;
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 24px * Ui.scale;
+                padding-right: 24px * Ui.scale;
+                add := AppButton {
+                    text: Ui.t("&Add device");
+                    primary: true;
+                    clicked => { Ui.run(Command.add); }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                settings := AppButton {
+                    text: Ui.t("S&ettings");
+                    clicked => { Ui.run(Command.settings); }
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 16px * Ui.scale;
+                padding-right: 16px * Ui.scale;
+                vertical-stretch: 1;
+                list := DeviceList {
+                    min-height: 64px;
+                    devices: root.devices;
+                    has-menu: true;
+                    activated => { self.show-menu(32px, 32px); }
+                }
+            }
+
+            if !root.compact: HorizontalLayout {
+                padding-left: 24px * Ui.scale;
+                padding-right: 24px * Ui.scale;
+                Text {
+                    height: 42px * Ui.scale;
+                    text: list.has-current ? root.devices[root.current].detail
+                        : root.message != "" ? root.message
+                        : Ui.t("Select a device to see its connection status.");
+                    font-size: Ui.body;
+                    color: Ui.text;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+            }
+
+            if !root.menu-actions: FlexboxLayout {
+                padding-left: 24px * Ui.scale;
+                padding-right: 24px * Ui.scale;
+                spacing: 8px * Ui.scale;
+                AppButton {
+                    text: Ui.t("&Reconnect");
+                    enabled: list.has-current;
+                    clicked => { Ui.run(Command.reconnect); }
+                }
+
+                AppButton {
+                    text: Ui.t("&Stop receiving");
+                    enabled: root.can-stop;
+                    clicked => { Ui.run(Command.stop); }
+                }
+
+                AppButton {
+                    text: Ui.t("&Nickname");
+                    enabled: list.has-current;
+                    clicked => { Ui.run(Command.nickname); }
+                }
+
+                AppButton {
+                    text: Ui.t("Re&move from list");
+                    enabled: list.has-current;
+                    clicked => { Ui.run(Command.forget); }
+                }
+            }
+
+            if root.menu-actions: HorizontalLayout {
+                padding-left: 24px * Ui.scale;
+                alignment: start;
+                AppButton {
+                    text: Ui.t("Device a&ctions");
+                    enabled: list.has-current;
+                    clicked => { list.show-menu(32px, 32px); }
+                }
+            }
+
+            if !root.compact: HorizontalLayout {
+                padding-left: 24px * Ui.scale;
+                padding-right: 24px * Ui.scale;
+                Text {
+                    text: root.preview ? Ui.t("Preview · Sample devices, no BLE reception")
+                        : Ui.t("NearLink keeps receiving from the tray when you close this window.");
+                    font-size: Ui.body;
+                    color: Ui.text;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+/// The small window a left click on the tray icon opens.
+export component QuickWindow inherits Window {
+    in property <[Device]> devices;
+    in property <bool> preview;
+    in property <length> fixed-width: 430px;
+    in property <length> fixed-height: 352px;
+
+    title: root.preview ? Ui.t("NearLink · Preview") : "NearLink";
+    default-font-family: "Segoe UI";
+    default-font-size: 13px * Ui.scale;
+    background: Ui.background;
+    no-frame: true;
+    always-on-top: true;
+    width: root.fixed-width;
+    height: root.fixed-height;
+
+    public function focus-start() {
+        list.current = -1;
+        scope.focus();
+    }
+
+    forward-focus: scope;
+
+    scope := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { Ui.run(Command.hide-quick); return accept; }
+            if (!event.modifiers.alt || event.modifiers.control) { return reject; }
+            if (Ui.hit(add.text, event.text)) { Ui.run(Command.add); return accept; }
+            if (Ui.hit(details.text, event.text)) { Ui.run(Command.open-details); return accept; }
+            return reject;
+        }
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow || event.text == Key.UpArrow) { list.enter(); return accept; }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 8px * Ui.scale;
+            spacing: 8px * Ui.scale;
+            list := DeviceList {
+                vertical-stretch: 1;
+                devices: root.devices;
+                activated => { Ui.run(Command.open-details); }
+            }
+
+            HorizontalLayout {
+                padding-left: 4px * Ui.scale;
+                padding-right: 4px * Ui.scale;
+                padding-bottom: 4px * Ui.scale;
+                add := AppButton {
+                    text: Ui.t("&Add device");
+                    primary: true;
+                    clicked => { Ui.run(Command.add); }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                details := AppButton {
+                    text: Ui.t("&Open details");
+                    clicked => { Ui.run(Command.open-details); }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-color: Ui.border;
+        // Windows 11 rounds the window itself; match its corner so the line isn't cut.
+        border-radius: Ui.contrast ? 0px : 8px;
+    }
+}

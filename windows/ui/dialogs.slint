@@ -1,0 +1,325 @@
+// Short dialogs owned by the main window. Enter runs the primary action and Escape cancels.
+import { Ui, Command } from "theme.slint";
+import { AppButton, AppCheckBox, AppSelect, AppTextField, CaptionText, TextList } from "controls.slint";
+
+component DialogWindow inherits Window {
+    in property <length> dialog-height;
+
+    default-font-family: "Segoe UI";
+    default-font-size: 13px * Ui.scale;
+    background: Ui.background;
+    width: min(600px * Ui.scale, Ui.room-width);
+    height: min(root.dialog-height * Ui.scale, Ui.room-height);
+}
+
+component Body inherits Text {
+    font-size: Ui.body;
+    color: Ui.text;
+    wrap: word-wrap;
+}
+
+component SaveCancel inherits HorizontalLayout {
+    out property <string> save-text: save.text;
+
+    alignment: end;
+    spacing: 12px * Ui.scale;
+    save := AppButton {
+        min-width: 100px * Ui.scale;
+        text: Ui.t("&Save");
+        primary: true;
+        clicked => { Ui.run(Command.save); }
+    }
+
+    AppButton {
+        min-width: 100px * Ui.scale;
+        text: Ui.t("Cancel");
+        clicked => { Ui.run(Command.close-dialog); }
+    }
+}
+
+export component AddDialog inherits DialogWindow {
+    in property <[string]> found;
+    in property <bool> scanning: true;
+    in property <string> status;
+    in property <string> problem;
+    in-out property <int> current <=> list.current;
+
+    property <bool> ready: root.current >= 0 && root.current < root.found.length;
+    function connect() {
+        if (root.ready) { Ui.run(Command.connect); }
+    }
+
+    title: Ui.t("Add device");
+    out property <length> content-height: 420px;
+    dialog-height: root.content-height;
+    forward-focus: scope;
+
+    scope := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { Ui.run(Command.close-dialog); return accept; }
+            if (!event.modifiers.alt || event.modifiers.control) { return reject; }
+            if (!root.scanning && Ui.hit(rescan.text, event.text)) { Ui.run(Command.rescan); return accept; }
+            if (Ui.hit(bluetooth.text, event.text)) { Ui.run(Command.bluetooth-settings); return accept; }
+            if (Ui.hit(connect-button.text, event.text)) { root.connect(); return accept; }
+            return reject;
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return) { root.connect(); return accept; }
+            if (event.text == Key.DownArrow || event.text == Key.UpArrow) { list.focus-current(); return accept; }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 20px * Ui.scale;
+            spacing: 14px * Ui.scale;
+            Body {
+                text: Ui.t("On Android NearLink, tap Prepare to connect.\nSelect the discovered device and connect to start pairing.");
+            }
+
+            list := TextList {
+                vertical-stretch: 1;
+                label: Ui.t("Discovered devices");
+                items: root.found;
+                activated => { root.connect(); }
+            }
+
+            HorizontalLayout {
+                spacing: 8px * Ui.scale;
+                rescan := AppButton {
+                    text: Ui.t("&Rescan");
+                    enabled: !root.scanning;
+                    clicked => { Ui.run(Command.rescan); }
+                }
+
+                bluetooth := AppButton {
+                    text: Ui.t("&Bluetooth settings");
+                    clicked => { Ui.run(Command.bluetooth-settings); }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                connect-button := AppButton {
+                    text: Ui.t("&Connect selected device");
+                    primary: true;
+                    enabled: root.ready;
+                    clicked => { root.connect(); }
+                }
+            }
+
+            Body {
+                height: 60px * Ui.scale;
+                text: root.problem != "" ? root.problem : root.status;
+                color: root.problem != "" ? Ui.warning : Ui.text;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component NicknameDialog inherits DialogWindow {
+    in-out property <string> nickname <=> field.text;
+
+    title: Ui.t("Device nickname");
+    out property <length> content-height: 210px;
+    dialog-height: root.content-height;
+    forward-focus: field;
+
+    public function focus-start() { field.select-all(); }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { Ui.run(Command.close-dialog); return accept; }
+            if (!event.modifiers.alt || event.modifiers.control) { return reject; }
+            if (Ui.hit(buttons.save-text, event.text)) { Ui.run(Command.save); return accept; }
+            if (Ui.hit(field.label, event.text)) { field.select-all(); return accept; }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 20px * Ui.scale;
+            spacing: 10px * Ui.scale;
+            CaptionText {
+                label: field.label;
+                color: Ui.text;
+                alignment: start;
+            }
+
+            field := AppTextField {
+                label: Ui.t("&Nickname");
+                max-length: 48;
+                accepted => { Ui.run(Command.save); }
+            }
+
+            Body {
+                text: Ui.t("Leave it empty to use the Bluetooth device name.");
+                color: Ui.secondary;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            buttons := SaveCancel { }
+        }
+    }
+}
+
+export component SettingsDialog inherits DialogWindow {
+    in-out property <bool> low-alert <=> low.checked;
+    in-out property <string> threshold <=> threshold-field.text;
+    in-out property <bool> full-alert <=> full.checked;
+    in-out property <bool> startup <=> startup-box.checked;
+    in-out property <bool> updates <=> updates-box.checked;
+    in property <[string]> tray-choices;
+    in-out property <int> tray-choice <=> tray.current;
+    in property <string> problem;
+
+    public function focus-threshold() { threshold-field.select-all(); }
+
+    title: Ui.t("Settings");
+    out property <length> content-height: 350px;
+    dialog-height: root.content-height;
+    forward-focus: low;
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (!event.modifiers.alt || event.modifiers.control) { return reject; }
+            if (Ui.hit(buttons.save-text, event.text)) { Ui.run(Command.save); return accept; }
+            if (Ui.hit(low.text, event.text)) { low.toggle(); return accept; }
+            if (Ui.hit(full.text, event.text)) { full.toggle(); return accept; }
+            if (Ui.hit(startup-box.text, event.text)) { startup-box.toggle(); return accept; }
+            if (Ui.hit(updates-box.text, event.text)) { updates-box.toggle(); return accept; }
+            if (Ui.hit(check.text, event.text)) { Ui.run(Command.check-updates); return accept; }
+            if (Ui.hit(tray.label, event.text)) { tray.focus(); return accept; }
+            return reject;
+        }
+        key-pressed(event) => {
+            // Not captured, so Escape in the open drop-down only closes the drop-down.
+            if (event.text == Key.Escape) { Ui.run(Command.close-dialog); return accept; }
+            if (event.text == Key.Return) { Ui.run(Command.save); return accept; }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 20px * Ui.scale;
+            spacing: 10px * Ui.scale;
+            Text {
+                text: Ui.t("Notifications and startup");
+                font-size: Ui.body;
+                font-weight: 600;
+                color: Ui.text;
+            }
+
+            HorizontalLayout {
+                spacing: 8px * Ui.scale;
+                low := AppCheckBox { text: Ui.t("&Low battery alert"); }
+
+                threshold-field := AppTextField {
+                    width: 56px * Ui.scale;
+                    label: Ui.t("Low battery threshold (%)");
+                    input-type: number;
+                    max-length: 3;
+                    accepted => { Ui.run(Command.save); }
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: Ui.t("% or below · Not while charging");
+                    font-size: Ui.body;
+                    color: Ui.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            full := AppCheckBox { text: Ui.t("Notify when &fully charged (100%)"); }
+
+            startup-box := AppCheckBox { text: Ui.t("Start in the tray when I sign in to &Windows"); }
+
+            HorizontalLayout {
+                spacing: 8px * Ui.scale;
+                updates-box := AppCheckBox {
+                    horizontal-stretch: 1;
+                    text: Ui.t("Check for &updates automatically");
+                }
+
+                check := AppButton {
+                    text: Ui.t("Check &now");
+                    clicked => { Ui.run(Command.check-updates); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px * Ui.scale;
+                CaptionText {
+                    label: tray.label;
+                    color: Ui.text;
+                    horizontal-stretch: 0;
+                }
+
+                tray := AppSelect {
+                    horizontal-stretch: 1;
+                    label: Ui.t("&Tray icon");
+                    items: root.tray-choices;
+                }
+            }
+
+            Body {
+                vertical-stretch: 1;
+                text: root.problem;
+                color: Ui.warning;
+            }
+
+            buttons := SaveCancel { }
+        }
+    }
+}
+
+export component RemoveDialog inherits DialogWindow {
+    in property <string> question;
+
+    title: Ui.t("Remove device");
+    out property <length> content-height: 190px;
+    dialog-height: root.content-height;
+    forward-focus: cancel;
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { Ui.run(Command.close-dialog); return accept; }
+            if (event.modifiers.alt && Ui.hit(remove.text, event.text)) { Ui.run(Command.confirm); return accept; }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 20px * Ui.scale;
+            spacing: 12px * Ui.scale;
+            Body {
+                vertical-stretch: 1;
+                text: root.question;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 12px * Ui.scale;
+                remove := AppButton {
+                    min-width: 100px * Ui.scale;
+                    text: Ui.t("Re&move");
+                    clicked => { Ui.run(Command.confirm); }
+                }
+
+                // Focused first, so Enter never removes a device by accident.
+                cancel := AppButton {
+                    min-width: 100px * Ui.scale;
+                    text: Ui.t("Cancel");
+                    clicked => { Ui.run(Command.close-dialog); }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,220 @@
+import { Ui, Command } from "theme.slint";
+import { ListRow, ScrollArea } from "controls.slint";
+
+/// One device as shown in a row. Rust keeps the wording; see model::Peer.
+export struct Device {
+    name: string,
+    /// Battery glyph from the Windows icon font.
+    glyph: string,
+    status: string,
+    reading: string,
+    badge: string,
+    /// Full sentence for screen readers.
+    spoken: string,
+    /// Explanation shown under the list while the device is selected.
+    detail: string,
+    known: bool,
+    muted: bool,
+    attention: bool,
+    stopped: bool,
+}
+
+/// Windows Settings device-card order: glyph, name over status, reading on the right.
+component DeviceRow inherits ListRow {
+    in property <Device> device;
+
+    property <bool> inverted: root.selected && Ui.contrast;
+    property <color> ink: root.selected ? Ui.on-selected : Ui.text;
+    property <color> quiet: root.inverted ? root.ink : Ui.secondary;
+    property <color> reading-ink: root.inverted ? root.ink : root.device.muted ? Ui.secondary : Ui.accent;
+
+    spoken: root.device.spoken;
+
+    card := Rectangle {
+        property <length> text-x: 56px * Ui.scale;
+        property <length> reading-width: 104px * Ui.scale;
+        property <length> edge: 16px * Ui.scale;
+        property <length> text-width: self.width - self.text-x - self.reading-width - self.edge - 8px * Ui.scale;
+
+        x: 2px * Ui.scale;
+        y: 3px * Ui.scale;
+        width: root.width - 4px * Ui.scale;
+        height: root.height - 6px * Ui.scale;
+        background: root.selected ? Ui.selected : Ui.surface;
+        border-radius: Ui.contrast ? 0px : 8px * Ui.scale;
+        border-width: root.has-focus && !Ui.contrast ? 2px : root.selected || Ui.contrast ? 1px : 0px;
+        border-color: root.inverted ? root.ink : root.selected ? Ui.accent : Ui.border;
+
+        Text {
+            x: 12px * Ui.scale;
+            width: 32px * Ui.scale;
+            height: 100%;
+            text: root.device.glyph;
+            font-family: Ui.icon-font;
+            font-size: 24px * Ui.scale;
+            color: root.reading-ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        Text {
+            x: card.text-x;
+            y: 9px * Ui.scale;
+            width: card.text-width;
+            height: 22px * Ui.scale;
+            text: root.device.name;
+            color: root.ink;
+            font-size: Ui.body;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        Text {
+            x: card.text-x;
+            y: 32px * Ui.scale;
+            // Without a charging badge the status may run under the reading column.
+            width: root.device.badge == "" ? card.width - card.text-x - card.edge : card.text-width;
+            height: 21px * Ui.scale;
+            text: root.device.status;
+            color: root.inverted ? root.ink : root.device.attention ? Ui.warning : Ui.secondary;
+            font-size: Ui.body;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        Text {
+            x: card.width - card.reading-width - card.edge;
+            y: 5px * Ui.scale;
+            width: card.reading-width;
+            height: 28px * Ui.scale;
+            text: root.device.reading;
+            color: root.reading-ink;
+            font-size: root.device.known ? 20px * Ui.scale : Ui.body;
+            font-weight: root.device.known ? 600 : 400;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        Text {
+            x: card.width - card.reading-width - card.edge;
+            y: 34px * Ui.scale;
+            width: card.reading-width;
+            height: 18px * Ui.scale;
+            text: root.device.badge;
+            color: root.quiet;
+            font-size: 12px * Ui.scale;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        if root.has-focus && Ui.contrast: Rectangle {
+            x: 3px;
+            y: 3px;
+            width: card.width - 6px;
+            height: card.height - 6px;
+            border-width: 2px;
+            border-color: root.ink;
+        }
+    }
+}
+
+export component DeviceList inherits Rectangle {
+    in property <[Device]> devices;
+    in-out property <int> current: -1;
+    /// The quick view has no per-device actions, so it opens no menu.
+    in property <bool> has-menu;
+    out property <bool> has-current: root.current >= 0 && root.current < root.devices.length;
+    callback activated();
+
+    property <length> row-height: 68px * Ui.scale;
+    property <bool> focus-due;
+
+    function pick(index: int, take-focus: bool) {
+        root.current = index;
+        root.focus-due = take-focus;
+        area.reveal(index * root.row-height, root.row-height);
+    }
+
+    /// Moves keyboard focus into the list from the window.
+    public function enter() {
+        if (root.devices.length > 0) {
+            root.pick(max(0, root.current), true);
+        }
+    }
+
+    /// Opens the device menu at a point in this list.
+    public function show-menu(x: length, y: length) {
+        if (root.has-menu && root.has-current) {
+            menu.show({ x: x, y: y });
+        }
+    }
+
+    accessible-role: list;
+    accessible-label: Ui.t("Device Battery");
+
+    area := ScrollArea {
+        content-height: root.devices.length * root.row-height;
+        for device[index] in root.devices: row := DeviceRow {
+            y: index * root.row-height;
+            height: root.row-height;
+            width: area.width - area.bar-width;
+            device: device;
+            index: index;
+            count: root.devices.length;
+            current: root.current;
+            focus-due: root.focus-due;
+            page: max(1, floor(root.height / root.row-height));
+            pick(target, take-focus) => { root.pick(target, take-focus); }
+            focus-taken => { root.focus-due = false; }
+            activated => { root.activated(); }
+            menu-requested(x, y) => { root.show-menu(x, row.y + area.offset + y); }
+        }
+    }
+
+    if root.devices.length == 0: Text {
+        width: root.width - 16px * Ui.scale;
+        text: Ui.t("No connected devices.\nOn Android NearLink, tap Prepare to connect, then add the device.");
+        color: Ui.text;
+        font-size: Ui.body;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    // Windows draws this menu, with the access keys marked by "&" in the titles. Rows decide when
+    // it opens, so a right-click selects its row first.
+    menu := ContextMenuArea {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        Menu {
+            MenuItem {
+                title: Ui.t("&Reconnect");
+                activated => { Ui.run(Command.reconnect); }
+            }
+
+            MenuItem {
+                title: Ui.t("&Stop receiving");
+                enabled: root.has-current && !root.devices[root.current].stopped;
+                activated => { Ui.run(Command.stop); }
+            }
+
+            MenuItem {
+                title: Ui.t("&Nickname");
+                activated => { Ui.run(Command.nickname); }
+            }
+
+            MenuItem {
+                title: Ui.t("Re&move from list");
+                activated => { Ui.run(Command.forget); }
+            }
+        }
+    }
+}

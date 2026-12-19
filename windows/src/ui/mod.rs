@@ -1,18 +1,22 @@
-//! Native controls remain accessible to keyboard navigation and Windows UI Automation.
+//! The windows and dialogs are Slint components (see `ui/*.slint`). Win32 keeps what Slint has no
+//! equivalent for: the tray icon with its menu and balloons, window ownership and system events.
 #![allow(unsafe_op_in_unsafe_fn)]
 use crate::{
     ble::{Engine, Wake},
     config::{self, SavedPeer},
-    i18n::{pw, t, tf, tn},
+    i18n::{self, pw, t, tf, tn},
     model::{Model, Peer, Shared, State, notice_balloon},
     theme::{self, Theme},
     tray::Artwork,
     update,
 };
+use slint::{ComponentHandle, Model as _, SharedString, VecModel};
 use std::{
     cell::RefCell,
     path::PathBuf,
+    rc::Rc,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -20,9 +24,8 @@ use windows::{
         Graphics::Gdi::*,
         System::{LibraryLoader::GetModuleHandleW, Registry::*, Threading::CreateMutexW},
         UI::{
-            Controls::*,
-            HiDpi::*,
-            Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus},
+            HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::EnableWindow,
             Shell::*,
             WindowsAndMessaging::*,
         },
@@ -30,58 +33,26 @@ use windows::{
     core::{PCWSTR, w},
 };
 
-mod appearance;
 mod dialogs;
-mod draw;
-mod events;
-mod layout;
-mod main_window;
+mod host;
 mod preview;
 mod startup;
 mod tray_host;
 mod updates;
 mod util;
+mod window;
 
-use self::{appearance::battery_icon, events::window_proc, preview::preview_model, util::*};
+/// Code generated from `ui/app.slint`.
+#[allow(clippy::all, unreachable_pub)]
+mod view {
+    slint::include_modules!();
+}
+
+use self::{dialogs::Dialog, preview::preview_model, util::*, view::*};
 
 const CLASS: PCWSTR = w!("NearLink.NativeWindow.v1");
-const WAKE: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
 const SHOW: u32 = WM_APP + 3;
-const REDRAW: u32 = WM_APP + 4;
-const UPDATE: u32 = WM_APP + 5;
-/// Host timer that repeats the automatic update check once a day.
-const UPDATE_TIMER: usize = 3;
-const ADD: usize = 100;
-const RETRY: usize = 101;
-const STOP: usize = 102;
-const ALIAS: usize = 103;
-const FORGET: usize = 104;
-const SETTINGS: usize = 105;
-const LIST: usize = 110;
-const OPEN_MAIN: usize = 106;
-const QUIT: usize = 107;
-const ACTIONS: usize = 108;
-const CONNECT: usize = 201;
-const SEARCH: usize = 202;
-const BT_SETTINGS: usize = 203;
-const SAVE: usize = 204;
-const CANCEL: usize = 205;
-const INPUT: usize = 210;
-const ALERTS: usize = 211;
-const FULL: usize = 212;
-const STARTUP: usize = 213;
-const UPDATES: usize = 214;
-const CHECK_NOW: usize = 215;
-const TRAY_ICON: usize = 216;
-/// Item data of the tray icon choices that are not a specific device.
-const TRAY_OUTLINE: isize = 0;
-const TRAY_LOWEST: isize = -1;
-// STATIC control's documented SS_CENTER style (winuser.h).
-const SS_CENTER: u32 = 1;
-
-/// Logical height of a device row: name and status lines beside the battery glyph.
-const ROW_HEIGHT: i32 = 68;
 
 pub fn fatal(message: &str) {
     unsafe {
@@ -94,58 +65,68 @@ pub fn fatal(message: &str) {
     }
 }
 
-enum Kind {
-    Add,
-    Alias(u64),
-    Settings,
-}
-struct Dialog {
-    hwnd: HWND,
-    kind: Kind,
-    list: HWND,
-    input: HWND,
+/// Shows an error while the app keeps running. A message box runs its own message loop, which
+/// must not nest inside Slint's event handling, so it gets its own thread.
+fn report(message: String) {
+    std::thread::spawn(move || fatal(&message));
 }
 
 struct App {
     host: HWND,
-    main: HWND,
-    list: HWND,
-    quick: HWND,
-    quick_list: HWND,
-    quick_closed: Option<std::time::Instant>,
-    tray_double_click: Option<std::time::Instant>,
-    info: HWND,
-    font: HFONT,
-    heading: HFONT,
-    name_font: HFONT,
-    battery_font: HFONT,
-    caption_font: HFONT,
-    icon_font: HFONT,
-    row_images: HIMAGELIST,
+    main: Option<MainWindow>,
+    /// Set once the management window has been sized; later openings keep its place.
+    main_placed: bool,
+    quick: Option<QuickWindow>,
+    dialog: Option<Dialog>,
+    /// Rows shared by the management window and the quick view, in the order of `rows`.
+    devices: Rc<VecModel<Device>>,
+    rows: Vec<u64>,
+    quick_closed: Option<Instant>,
+    tray_double_click: Option<Instant>,
     theme: Theme,
     text_scale: u32,
+    icon_font: SharedString,
     preview: bool,
     icon: HICON,
     tray_icon: HICON,
     tray_artwork: Option<Artwork>,
     /// Hover text the tray icon shows now, so it is only sent to the shell when it changes.
     tray_tip: String,
-    instance: HINSTANCE,
-    taskbar_message: u32,
+    /// Updates ages in open windows; stopped while every window is closed.
+    refresh_timer: slint::Timer,
+    /// Expires a number shown in the tray icon.
+    tray_timer: slint::Timer,
+    /// Repeats the automatic update check once a day.
+    update_timer: slint::Timer,
     model: Shared,
     engine: Engine,
     directory: PathBuf,
-    dialog: Option<Dialog>,
-    rows: Vec<u64>,
-    dpi: u32,
-    callback: *const RefCell<App>,
     /// Newest released version when it is newer than this build.
     update_found: Option<String>,
     update_busy: bool,
     update_manual: bool,
     /// Whether the most recent balloon announced an update, so only that one opens the page.
     update_balloon: bool,
-    update_result: Arc<Mutex<Option<Result<String, String>>>>,
+}
+
+thread_local! {
+    static APP: RefCell<Option<Rc<RefCell<App>>>> = const { RefCell::new(None) };
+}
+
+/// Runs `action` with the app if it is running and not in use further up the stack.
+fn with_app<R>(action: impl FnOnce(&mut App) -> R) -> Option<R> {
+    let app = APP.with(|slot| slot.borrow().clone())?;
+    let mut app = app.try_borrow_mut().ok()?;
+    Some(action(&mut app))
+}
+
+/// Queues `action` for the next event loop turn. Window procedures and Slint callbacks can run
+/// while `App` is borrowed or while the window they belong to must not be destroyed yet, and
+/// the BLE and update threads have no access to `App` at all.
+fn post(action: impl FnOnce(&mut App) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_app(action);
+    });
 }
 
 pub fn run() -> Result<(), String> {
@@ -168,11 +149,9 @@ pub fn run() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         let duplicate = GetLastError() == ERROR_ALREADY_EXISTS;
+        let host_name = format!("NearLink host {hash:x}");
         if duplicate {
-            if let Ok(host) = FindWindowW(
-                CLASS,
-                PCWSTR(wide(&format!("NearLink host {hash:x}")).as_ptr()),
-            ) {
+            if let Ok(host) = FindWindowW(CLASS, PCWSTR(wide(&host_name).as_ptr())) {
                 let _ = PostMessageW(Some(host), SHOW, WPARAM(0), LPARAM(0));
             }
             let _ = CloseHandle(mutex);
@@ -184,160 +163,101 @@ pub fn run() -> Result<(), String> {
             preview_model(&mut initial);
         }
         let model = Arc::new(Mutex::new(initial));
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX {
-            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_LISTVIEW_CLASSES,
-        });
         let instance: HINSTANCE = GetModuleHandleW(None).map_err(|e| e.to_string())?.into();
         let icon = battery_icon(instance).map_err(|e| e.to_string())?;
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(window_proc),
-            hInstance: instance,
-            lpszClassName: CLASS,
-            hCursor: LoadCursorW(None, IDC_ARROW).map_err(|e| e.to_string())?,
-            hIcon: icon,
-            hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as *mut _),
-            ..Default::default()
-        };
-        if RegisterClassW(&class) == 0 {
-            return Err(windows::core::Error::from_thread().to_string());
-        }
-        // The hidden host survives closing the management window and owns the tray icon.
-        let host = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            CLASS,
-            PCWSTR(wide(&format!("NearLink host {hash:x}")).as_ptr()),
-            WINDOW_STYLE::default(),
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance),
-            None,
-        )
-        .map_err(|e| e.to_string())?;
-        let host_id = host.0 as isize;
-        let wake: Wake = Arc::new(move || {
-            let _ = PostMessageW(Some(HWND(host_id as *mut _)), WAKE, WPARAM(0), LPARAM(0));
+        // The event loop must exist before anything is posted to it, also when starting hidden.
+        slint::BackendSelector::new()
+            .backend_name("winit".into())
+            .select()
+            .map_err(|e| e.to_string())?;
+        let host = host::create(instance, icon, &host_name).map_err(|e| e.to_string())?;
+        let wake: Wake = Arc::new(|| {
+            post(|app| {
+                app.refresh();
+                app.notices();
+            })
         });
-        let engine = Engine::new(model.clone(), wake, host_id);
-        let app = Box::new(RefCell::new(App {
+        let engine = Engine::new(model.clone(), wake, host.0 as isize);
+        let app = Rc::new(RefCell::new(App {
             host,
-            main: HWND::default(),
-            list: HWND::default(),
-            quick: HWND::default(),
-            quick_list: HWND::default(),
+            main: None,
+            main_placed: false,
+            quick: None,
+            dialog: None,
+            devices: Rc::new(VecModel::default()),
+            rows: vec![],
             quick_closed: None,
             tray_double_click: None,
-            info: HWND::default(),
-            font: HFONT::default(),
-            heading: HFONT::default(),
-            name_font: HFONT::default(),
-            battery_font: HFONT::default(),
-            caption_font: HFONT::default(),
-            icon_font: HFONT::default(),
-            row_images: HIMAGELIST::default(),
             theme: Theme::load(),
             text_scale: theme::text_scale(),
+            icon_font: theme::icon_font().into(),
             preview,
             icon,
             tray_icon: HICON::default(),
             tray_artwork: None,
             tray_tip: String::new(),
-            instance,
-            taskbar_message: RegisterWindowMessageW(w!("TaskbarCreated")),
+            refresh_timer: slint::Timer::default(),
+            tray_timer: slint::Timer::default(),
+            update_timer: slint::Timer::default(),
             model,
             engine,
             directory,
-            dialog: None,
-            rows: vec![],
-            dpi: 96,
-            callback: std::ptr::null(),
             update_found: None,
             update_busy: false,
             update_manual: false,
             update_balloon: false,
-            update_result: Arc::new(Mutex::new(None)),
         }));
-        let pointer = app.as_ref() as *const RefCell<App>;
-        app.borrow_mut().callback = pointer;
-        SetWindowLongPtrW(host, GWLP_USERDATA, pointer as isize);
-        app.borrow_mut().add_tray().map_err(|e| e.to_string())?;
-        if !std::env::args().any(|arg| arg == "--hidden") {
-            app.borrow_mut().show_main().map_err(|e| e.to_string())?;
-        }
-        let addresses: Vec<_> = app
-            .borrow()
-            .model
-            .lock()
-            .unwrap()
-            .peers
-            .values()
-            .filter(|p| p.saved.enabled)
-            .map(|p| p.saved.address)
-            .collect();
-        for address in addresses.into_iter().filter(|_| !preview) {
-            app.borrow_mut().engine.start(address, false);
-        }
-        if !preview {
+        APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
+        {
             let mut state = app.borrow_mut();
-            SetTimer(Some(state.host), UPDATE_TIMER, 24 * 60 * 60 * 1000, None);
-            state.auto_check_updates();
+            state.add_tray().map_err(|e| e.to_string())?;
+            let args: Vec<_> = std::env::args().collect();
+            if args.iter().any(|arg| arg == "--quick-view") {
+                state.show_quick();
+            } else if !args.iter().any(|arg| arg == "--hidden") {
+                state.show_main();
+            }
+            if !preview {
+                let addresses: Vec<_> = state
+                    .model
+                    .lock()
+                    .unwrap()
+                    .peers
+                    .values()
+                    .filter(|p| p.saved.enabled)
+                    .map(|p| p.saved.address)
+                    .collect();
+                for address in addresses {
+                    state.engine.start(address, false);
+                }
+                state.update_timer.start(
+                    slint::TimerMode::Repeated,
+                    Duration::from_secs(24 * 60 * 60),
+                    || post(App::auto_check_updates),
+                );
+                state.auto_check_updates();
+            }
         }
-        if std::env::args().any(|a| a == "--quick-view") {
-            app.borrow_mut().show_quick().map_err(|e| e.to_string())?;
-        }
-        let mut message = MSG::default();
-        loop {
-            let result = GetMessageW(&mut message, None, 0, 0).0;
-            if result == 0 {
-                break;
-            }
-            if result == -1 {
-                break;
-            }
-            let dialog = app.borrow().dialog.as_ref().map(|d| d.hwnd);
-            if dialog.is_some_and(|hwnd| IsDialogMessageW(hwnd, &message).as_bool()) {
-                continue;
-            }
-            let quick = app.borrow().quick;
-            if !quick.is_invalid() && IsDialogMessageW(quick, &message).as_bool() {
-                continue;
-            }
-            let main = app.borrow().main;
-            if !main.is_invalid() && IsDialogMessageW(main, &message).as_bool() {
-                continue;
-            }
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-        let mut state = app.borrow_mut();
+        let ran = slint::run_event_loop_until_quit().map_err(|e| e.to_string());
         // A final BLE callback may have learned the paired identity just before
         // Quit. Persist it while the instance mutex and host still belong to us.
-        let saved = state.finish();
-        for font in [
-            state.font,
-            state.heading,
-            state.name_font,
-            state.battery_font,
-            state.caption_font,
-            state.icon_font,
-        ] {
-            if !font.is_invalid() {
-                let _ = DeleteObject(font.into());
-            }
+        let saved = app.borrow_mut().finish();
+        // Windows go before the host that owns them and before Slint's thread state.
+        APP.with(|slot| slot.borrow_mut().take());
+        let icons = {
+            let mut state = app.borrow_mut();
+            state.dialog = None;
+            state.quick = None;
+            state.main = None;
+            [state.icon, state.tray_icon]
+        };
+        drop(app);
+        for icon in icons {
+            let _ = DestroyIcon(icon);
         }
-        if !state.row_images.is_invalid() {
-            let _ = ImageList_Destroy(Some(state.row_images));
-        }
-        let _ = DestroyIcon(state.icon);
-        let _ = DestroyIcon(state.tray_icon);
         let _ = DestroyWindow(host);
         let _ = CloseHandle(mutex);
-        saved
+        saved.and(ran)
     }
 }
 
@@ -382,10 +302,39 @@ impl App {
     }
 
     /// Stops BLE work, saves what it learned and removes the tray icon. Safe to repeat.
-    unsafe fn finish(&mut self) -> Result<(), String> {
+    fn finish(&mut self) -> Result<(), String> {
         self.engine.shutdown();
         let saved = self.save_learned();
-        self.remove_tray();
+        unsafe { self.remove_tray() };
         saved
+    }
+
+    fn command(&mut self, command: Command) {
+        match command {
+            Command::Add => {
+                self.show_main();
+                self.open_add();
+            }
+            Command::Settings | Command::OpenDetails => {
+                self.show_main();
+                self.open_settings();
+            }
+            Command::Reconnect => self.set_enabled(true),
+            Command::Stop => self.set_enabled(false),
+            Command::Nickname => self.open_nickname(),
+            Command::Forget => self.open_remove(),
+            Command::HideQuick => self.hide_quick(),
+            Command::CloseDialog => self.close_dialog(),
+            Command::Rescan => {
+                if !self.preview {
+                    self.engine.scan();
+                }
+            }
+            Command::BluetoothSettings => open_uri("ms-settings:bluetooth"),
+            Command::Connect => self.connect_selected(),
+            Command::Save => self.save_dialog(),
+            Command::CheckUpdates => self.start_update_check(true),
+            Command::Confirm => self.forget(),
+        }
     }
 }

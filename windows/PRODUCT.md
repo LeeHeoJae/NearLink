@@ -8,7 +8,7 @@ Native Windows desktop. Android remains a separate Kotlin application.
 
 ## Stack
 
-User-approved: Rust, Win32 native controls and tray, Windows BLE/GATT through
+User-approved: Rust, Slint windows with the software renderer, Win32 tray, Windows BLE/GATT through
 Microsoft windows-rs. Cargo builds a native executable.
 
 ## Users and purpose

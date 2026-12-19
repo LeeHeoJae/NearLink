@@ -77,6 +77,14 @@ pub fn t(key: &'static str) -> &'static str {
     }
 }
 
+/// Translates a message named in a `.slint` file, where keys aren't static.
+pub fn lookup(key: &str) -> String {
+    match lang() {
+        Lang::En => key.into(),
+        Lang::Ko => korean(key).unwrap_or(key).into(),
+    }
+}
+
 fn fill(template: &str, args: &[&dyn Display]) -> String {
     let mut text = template.to_string();
     for (index, arg) in args.iter().enumerate() {
@@ -182,10 +190,18 @@ pub const KO: &[(&str, &str)] = &[
     ("Couldn't complete the pairing confirmation.", "페어링 확인을 완료하지 못했어요."),
     ("The device didn't send a pairing confirmation request.", "기기에서 페어링 확인 요청을 받지 못했어요."),
     ("NearLink · Pairing confirmation", "NearLink · 페어링 확인"),
-    ("Do the confirmation codes on both devices match?", "두 기기의 확인 코드가 같은가요?"),
-    ("Preview needs a separate --data-dir folder.", "미리 보기에는 별도 --data-dir 폴더를 지정해 주세요."),
-    ("No connected devices.\nOn Android NearLink, tap Prepare to connect, then add the device.", "연결한 기기가 없어요.\nAndroid NearLink에서 연결 준비를 누른 뒤 기기를 추가해 주세요."),
-    ("No connected devices.\r\nOn Android NearLink, tap Prepare to connect, then add the device.", "연결한 기기가 없어요.\r\nAndroid NearLink에서 연결 준비를 누른 뒤 기기를 추가해 주세요."),
+    (
+        "Do the confirmation codes on both devices match?",
+        "두 기기의 확인 코드가 같은가요?",
+    ),
+    (
+        "Preview needs a separate --data-dir folder.",
+        "미리 보기에는 별도 --data-dir 폴더를 지정해 주세요.",
+    ),
+    (
+        "No connected devices.\nOn Android NearLink, tap Prepare to connect, then add the device.",
+        "연결한 기기가 없어요.\nAndroid NearLink에서 연결 준비를 누른 뒤 기기를 추가해 주세요.",
+    ),
     ("Device Battery", "기기 배터리"),
     ("NearLink · Preview", "NearLink · 미리 보기"),
     ("&Add device", "기기 추가(&A)"),
@@ -207,12 +223,24 @@ pub const KO: &[(&str, &str)] = &[
     ("Device nickname", "기기 별명"),
     ("Settings", "설정"),
     ("Add device", "기기 추가"),
-    ("On Android NearLink, tap Prepare to connect.\r\nSelect the discovered device and connect to start pairing.", "Android NearLink에서 연결 준비를 눌러 주세요.\r\n검색된 기기를 선택하고 연결하면 페어링을 진행할게요."),
+    (
+        "On Android NearLink, tap Prepare to connect.\nSelect the discovered device and connect to start pairing.",
+        "Android NearLink에서 연결 준비를 눌러 주세요.\n검색된 기기를 선택하고 연결하면 페어링을 진행할게요.",
+    ),
     ("&Rescan", "다시 검색(&R)"),
     ("&Bluetooth settings", "블루투스 설정(&B)"),
     ("&Connect selected device", "선택한 기기 연결(&C)"),
-    ("Searching…", "검색 중…"),
-    ("&Nickname\r\nLeave it empty to use the Bluetooth device name.", "기기 별명(&N)\r\n비워 두면 블루투스 기기 이름을 사용해요."),
+    (
+        "Leave it empty to use the Bluetooth device name.",
+        "비워 두면 블루투스 기기 이름을 사용해요.",
+    ),
+    ("Discovered devices", "검색된 기기"),
+    ("Re&move", "제거(&M)"),
+    ("Undo", "실행 취소"),
+    ("Cut", "잘라내기"),
+    ("Copy", "복사"),
+    ("Paste", "붙여넣기"),
+    ("Select all", "모두 선택"),
     ("&Save", "저장(&S)"),
     ("Cancel", "취소"),
     ("Notifications and startup", "알림과 자동 시작"),
@@ -284,19 +312,21 @@ mod tests {
         include_str!("pairing.rs"),
         include_str!("theme.rs"),
         include_str!("tray.rs"),
-        include_str!("ui/appearance.rs"),
         include_str!("ui/dialogs.rs"),
-        include_str!("ui/draw.rs"),
-        include_str!("ui/events.rs"),
-        include_str!("ui/layout.rs"),
-        include_str!("ui/main_window.rs"),
+        include_str!("ui/host.rs"),
         include_str!("ui/mod.rs"),
         include_str!("ui/preview.rs"),
         include_str!("ui/startup.rs"),
         include_str!("ui/tray_host.rs"),
         include_str!("ui/updates.rs"),
         include_str!("ui/util.rs"),
+        include_str!("ui/window.rs"),
         include_str!("update.rs"),
+        include_str!("../ui/app.slint"),
+        include_str!("../ui/controls.slint"),
+        include_str!("../ui/devices.slint"),
+        include_str!("../ui/dialogs.slint"),
+        include_str!("../ui/theme.slint"),
     ];
 
     fn unescape(raw: &str) -> String {

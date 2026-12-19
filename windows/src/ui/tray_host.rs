@@ -1,4 +1,5 @@
-use super::*;
+//! The tray icon, its hover text, balloons and menu.
+use super::{dialogs::TrayChoice, *};
 
 impl App {
     pub(super) fn tray_data(&self) -> NOTIFYICONDATAW {
@@ -57,12 +58,16 @@ impl App {
         crate::tray::tooltip(model.peers.values(), main)
     }
 
-    pub(super) unsafe fn tray_freshness_timer(&self, artwork: Artwork) {
+    fn tray_freshness_timer(&self, artwork: Artwork) {
         // Only a displayed number needs an expiry wake-up while all windows are closed.
         if artwork.level.is_some() {
-            SetTimer(Some(self.host), 2, 60_000, None);
+            let minute = Duration::from_secs(60);
+            self.tray_timer
+                .start(slint::TimerMode::Repeated, minute, || {
+                    with_app(|app| unsafe { app.update_tray_icon() });
+                });
         } else {
-            let _ = KillTimer(Some(self.host), 2);
+            self.tray_timer.stop();
         }
     }
 
@@ -115,7 +120,7 @@ impl App {
         }
     }
 
-    pub(super) unsafe fn balloon(&mut self, title: &str, message: &str) {
+    pub(super) fn balloon(&mut self, title: &str, message: &str) {
         // A new balloon replaces the previous one; callers that announce an update set this again.
         self.update_balloon = false;
         let mut data = self.tray_data();
@@ -123,40 +128,54 @@ impl App {
         data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
         copy_wide(&mut data.szInfoTitle, title);
         copy_wide(&mut data.szInfo, message);
-        let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
     }
 
-    pub(super) unsafe fn tray_menu(&mut self) {
-        let Ok(menu) = CreatePopupMenu() else {
-            return;
-        };
-        let model = self.model.lock().unwrap();
-        let addresses: Vec<_> = model.peers.keys().copied().collect();
-        if let Ok(display) = CreatePopupMenu() {
-            let _ = AppendMenuW(display, MF_STRING, 1000, pw("Battery outline (default)"));
-            let _ = AppendMenuW(display, MF_STRING, 1001, pw("Show lowest battery level"));
-            for (index, peer) in model.peers.values().enumerate() {
-                let label = tf("Show {0} level as number", &[&peer.saved.label().replace('&', "&&")]);
-                let _ = AppendMenuW(
-                    display,
-                    MF_STRING,
-                    1002 + index,
-                    PCWSTR(wide(&label).as_ptr()),
-                );
+    /// A click on the icon or on its balloon.
+    pub(super) fn tray_event(&mut self, event: u32) {
+        if event == WM_LBUTTONDBLCLK {
+            self.tray_double_click = Some(Instant::now());
+            self.show_main();
+        } else if event == WM_LBUTTONUP || event == NIN_SELECT || event == (NIN_SELECT | 1) {
+            // Clicking the icon while the flyout is open first deactivates (closes) it;
+            // treat that click as a toggle instead of reopening it.
+            let just_closed = self
+                .quick_closed
+                .take()
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(700));
+            // The release that ends a double-click must not reopen the flyout over the app.
+            let just_double_clicked = self
+                .tray_double_click
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+            if !just_closed && !just_double_clicked {
+                self.show_quick();
             }
-            let selected = match model.settings.tray_peer {
-                Some(address) => addresses
-                    .iter()
-                    .position(|value| *value == address)
-                    .map_or(1000, |index| 1002 + index as u32),
-                None if model.settings.tray_lowest => 1001,
-                None => 1000,
-            };
+        } else if event == NIN_BALLOONUSERCLICK && self.update_balloon {
+            // Battery alerts share the balloon; only the update announcement opens the page.
+            self.update_balloon = false;
+            self.open_update_page();
+        }
+    }
+
+    unsafe fn build_menu(&self) -> Option<(HMENU, Vec<TrayChoice>)> {
+        let menu = CreatePopupMenu().ok()?;
+        let model = self.model.lock().unwrap();
+        let choices = TrayChoice::all(&model);
+        if let Ok(display) = CreatePopupMenu() {
+            for (index, (_, label)) in choices.iter().enumerate() {
+                let label = wide(&label.replace('&', "&&"));
+                let id = TRAY_CHOICE + index;
+                let _ = AppendMenuW(display, MF_STRING, id, PCWSTR(label.as_ptr()));
+            }
+            let current = TrayChoice::current(&model.settings);
+            let selected = choices.iter().position(|(choice, _)| *choice == current);
             let _ = CheckMenuRadioItem(
                 display,
-                1000,
-                1001 + addresses.len() as u32,
-                selected,
+                TRAY_CHOICE as u32,
+                (TRAY_CHOICE + choices.len() - 1) as u32,
+                (TRAY_CHOICE + selected.unwrap_or(0)) as u32,
                 MF_BYCOMMAND.0,
             );
             if AppendMenuW(menu, MF_POPUP, display.0 as usize, pw("&Tray icon")).is_err()
@@ -166,14 +185,10 @@ impl App {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         }
         if model.peers.is_empty() {
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING | MF_DISABLED,
-                10,
-                pw("No connected devices"),
-            );
+            let flags = MF_STRING | MF_DISABLED;
+            let _ = AppendMenuW(menu, flags, 0, pw("No connected devices"));
         }
-        for (index, peer) in model.peers.values().enumerate() {
+        for peer in model.peers.values() {
             let label = format!(
                 "{}   {}   {} · {}",
                 peer.saved.label().replace('&', "&&"),
@@ -181,71 +196,81 @@ impl App {
                 peer.charge_text(),
                 peer.status_text()
             );
-            let _ = AppendMenuW(menu, MF_STRING, 20 + index, PCWSTR(wide(&label).as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, OPEN, PCWSTR(wide(&label).as_ptr()));
         }
         drop(model);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, 1, pw("&Open Device Battery"));
-        let _ = AppendMenuW(menu, MF_STRING, 2, pw("&Add device"));
-        let _ = AppendMenuW(menu, MF_STRING, 4, pw("&Settings"));
+        let _ = AppendMenuW(menu, MF_STRING, OPEN, pw("&Open Device Battery"));
+        let _ = AppendMenuW(menu, MF_STRING, ADD, pw("&Add device"));
+        let _ = AppendMenuW(menu, MF_STRING, SETTINGS, pw("&Settings"));
         match &self.update_found {
             Some(version) => {
                 let label = tf("&Update available: {0}…", &[version]);
-                let _ = AppendMenuW(menu, MF_STRING, 5, PCWSTR(wide(&label).as_ptr()));
+                let _ = AppendMenuW(menu, MF_STRING, UPDATE_PAGE, PCWSTR(wide(&label).as_ptr()));
             }
             None => {
-                let flags = if self.update_busy { MF_STRING | MF_DISABLED } else { MF_STRING };
-                let _ = AppendMenuW(menu, flags, 6, pw("Check for &updates"));
+                let flags = if self.update_busy {
+                    MF_STRING | MF_DISABLED
+                } else {
+                    MF_STRING
+                };
+                let _ = AppendMenuW(menu, flags, UPDATE_CHECK, pw("Check for &updates"));
             }
         }
-        let _ = AppendMenuW(menu, MF_STRING, 3, pw("E&xit"));
-        let mut point = POINT::default();
-        let _ = GetCursorPos(&mut point);
-        let _ = SetForegroundWindow(self.host);
-        let selected = TrackPopupMenu(
+        let _ = AppendMenuW(menu, MF_STRING, QUIT, pw("E&xit"));
+        Some((
             menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            Some(0),
-            self.host,
-            None,
-        )
-        .0;
-        let _ = PostMessageW(Some(self.host), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        match selected {
-            1000..=1017 => {
-                let tray_peer = match selected {
-                    1000 | 1001 => None,
-                    _ => addresses.get(selected as usize - 1002).copied(),
-                };
-                if let Err(error) = self.change_settings(|settings| {
-                    settings.tray_lowest = selected == 1001;
-                    settings.tray_peer = tray_peer;
-                }) {
-                    fatal(&error);
-                } else {
-                    self.refresh();
-                }
+            choices.into_iter().map(|(choice, _)| choice).collect(),
+        ))
+    }
+
+    fn tray_choice(&mut self, choice: TrayChoice) {
+        match self.change_settings(|settings| choice.apply(settings)) {
+            Ok(()) => self.refresh(),
+            Err(error) => report(error),
+        }
+    }
+}
+
+const OPEN: usize = 1;
+const ADD: usize = 2;
+const QUIT: usize = 3;
+const SETTINGS: usize = 4;
+const UPDATE_PAGE: usize = 5;
+const UPDATE_CHECK: usize = 6;
+/// First of the tray icon choices.
+const TRAY_CHOICE: usize = 1000;
+
+/// Opens the tray menu and waits for a choice. `App` is only borrowed while the menu is built,
+/// so battery updates keep arriving while it is open.
+pub(super) unsafe fn menu() {
+    let Some((host, Some((menu, choices)))) = with_app(|app| (app.host, app.build_menu())) else {
+        return;
+    };
+    let mut point = POINT::default();
+    let _ = GetCursorPos(&mut point);
+    // Without a foreground window the menu wouldn't close when the user clicks elsewhere.
+    let _ = SetForegroundWindow(host);
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+    let selected = TrackPopupMenu(menu, flags, point.x, point.y, Some(0), host, None).0 as usize;
+    let _ = PostMessageW(Some(host), WM_NULL, WPARAM(0), LPARAM(0));
+    let _ = DestroyMenu(menu);
+    match selected {
+        OPEN => post(App::show_main),
+        ADD => post(|app| app.command(Command::Add)),
+        SETTINGS => post(|app| app.command(Command::Settings)),
+        UPDATE_PAGE => post(|app| app.open_update_page()),
+        UPDATE_CHECK => post(|app| app.start_update_check(true)),
+        QUIT => {
+            let _ = slint::quit_event_loop();
+        }
+        _ => {
+            let choice = selected
+                .checked_sub(TRAY_CHOICE)
+                .and_then(|row| choices.get(row));
+            if let Some(choice) = choice.copied() {
+                post(move |app| app.tray_choice(choice));
             }
-            1 | 20..=35 => {
-                let _ = self.show_main();
-            }
-            2 => {
-                let _ = self.show_main();
-                self.open_dialog(Kind::Add);
-            }
-            3 => {
-                PostQuitMessage(0);
-            }
-            4 => {
-                let _ = self.show_main();
-                self.open_dialog(Kind::Settings);
-            }
-            5 => self.open_update_page(),
-            6 => self.start_update_check(true),
-            _ => {}
         }
     }
 }

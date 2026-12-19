@@ -2,7 +2,7 @@
 
 English · [한국어](README.ko.md)
 
-A native Rust + Win32 app that receives the battery level and charging state of phones and tablets over BLE and shows them in the system tray. It uses no web engine, JVM or .NET runtime. Sending a laptop's battery is not part of this version.
+A native Rust app with a [Slint](https://slint.dev) interface that receives the battery level and charging state of phones and tablets over BLE and shows them in the system tray. It uses no web engine, JVM or .NET runtime. Sending a laptop's battery is not part of this version.
 
 ## Run
 
@@ -35,7 +35,7 @@ The last value of a disconnected device is kept as history. **Check the connecti
 
 If battery data hasn't been updated for 15 minutes or more, **Outdated value** is shown. However, if the 30-second session check of a connected device succeeded within the last 15 minutes, Android simply sent no notification because nothing changed, so the value is shown as current. A lost connection is shown as **Disconnected · Waiting to reconnect** and stopped receiving as **Receiving stopped**. An old reception time alone is never taken as a lost connection. Times older than a day are shown as "Yesterday" and "N days ago".
 
-The app follows Windows light/dark app mode, the accessibility text size (100–225%) and high contrast colors. Windows draws the title bar and menus. The default scroll bars and message boxes keep the OS's standard look. The window fits the monitor's work area and the device list scrolls vertically.
+The app follows Windows light/dark app mode, the accessibility text size (100–225%) and high contrast colors. Windows draws the title bar, menus and message boxes. Slint draws everything inside the windows, including the scroll bars. The window fits the monitor's work area and the device list scrolls vertically.
 
 ## Languages
 
@@ -70,7 +70,7 @@ You need the Rust MSVC toolchain, the Visual Studio **Desktop development with C
 .\windows\build.ps1 check
 ```
 
-The build output is `windows/target/release/nearlink.exe`. `Cargo.lock` is included and builds use `--locked`. If a repository-local `.tools` toolchain installed for this work exists, the script uses it automatically; otherwise it uses the Cargo on PATH.
+The windows are described in `windows/ui/*.slint`, which the build compiles into the executable. The build output is `windows/target/release/nearlink.exe`. `Cargo.lock` is included and builds use `--locked`. If a repository-local `.tools` toolchain installed for this work exists, the script uses it automatically; otherwise it uses the Cargo on PATH.
 
 The UI uses Windows standard controls, the system font, keyboard navigation and DPI scaling. It is laid out around the device list, and search, nickname and settings use separate owned windows. Real BLE reception, reboot and sleep recovery, and long runs with several devices need additional verification on that hardware.
 

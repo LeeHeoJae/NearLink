@@ -4,7 +4,7 @@ English · [한국어](README.ko.md)
 
 NearLink is an experimental app that exchanges the battery level and charging state of several Android devices over Bluetooth Low Energy (BLE) and shows them in the default Samsung battery widget. It does not provide a widget of its own.
 
-On Windows, a [Rust + Win32 tray app](windows/README.md) can receive the battery of Android devices.
+On Windows, a [Rust + Slint tray app](windows/README.md) can receive the battery of Android devices.
 The first Windows version is receive-only and needs the Android build from this repository. Independently of the Samsung widget's naming, the Windows list shows each device's name or nickname. Real BLE behavior needs verification on real devices.
 
 <p align="center">
@@ -75,3 +75,7 @@ On macOS and Linux run `./gradlew assembleDebug` and `./gradlew testDebugUnitTes
 ## License
 
 [MIT License](LICENSE)
+
+The Windows app uses [Slint](https://slint.dev) under the Slint Royalty-free License 2.0.
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)

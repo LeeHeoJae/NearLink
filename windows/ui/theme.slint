@@ -1,0 +1,64 @@
+// Colors, scale and text helpers shared by every window. Rust fills these in, because the
+// palette follows Windows app mode and high contrast, and the messages live in src/i18n.rs.
+
+/// A label split around its access key, so the key can be underlined.
+export struct Caption {
+    before: string,
+    key: string,
+    after: string,
+}
+
+export enum Command {
+    add,
+    settings,
+    open-details,
+    reconnect,
+    stop,
+    nickname,
+    forget,
+    hide-quick,
+    close-dialog,
+    rescan,
+    bluetooth-settings,
+    connect,
+    save,
+    check-updates,
+    confirm,
+}
+
+export global Ui {
+    /// Work area of the monitor, so large text never pushes a dialog's buttons off screen.
+    in property <length> room-width: 10000px;
+    in property <length> room-height: 10000px;
+    in property <bool> dark;
+    in property <bool> contrast;
+    in property <color> background: #f3f3f6;
+    in property <color> surface: #ffffff;
+    in property <color> text: #17171b;
+    in property <color> secondary: #595961;
+    in property <color> accent: #1559ce;
+    in property <color> on-accent: #ffffff;
+    in property <color> selected: #e8f0ff;
+    in property <color> on-selected: #17171b;
+    in property <color> border: #e0e0e6;
+    in property <color> warning: #9d5d00;
+    in property <string> icon-font: "Segoe Fluent Icons";
+    /// Windows accessibility text size: 1.0 to 2.25. Layout grows with the text.
+    in property <float> scale: 1;
+
+    out property <length> body: 14px * scale;
+    out property <length> small-radius: contrast ? 0px : 4px * scale;
+
+    /// Translates an English message.
+    pure callback t(message: string) -> string;
+    /// Splits "&Add device" around the access key.
+    pure callback caption(label: string) -> Caption;
+    /// The label without its access key, for screen readers.
+    pure callback plain(label: string) -> string;
+    /// Whether Alt plus the typed text is this label's access key.
+    pure callback hit(label: string, typed: string) -> bool;
+    /// The first `count` characters of a text.
+    pure callback truncate(text: string, count: int) -> string;
+
+    callback run(command: Command);
+}

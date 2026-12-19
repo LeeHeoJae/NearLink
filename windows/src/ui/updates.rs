@@ -1,32 +1,26 @@
 use super::*;
 
 impl App {
-    pub(super) unsafe fn auto_check_updates(&mut self) {
+    pub(super) fn auto_check_updates(&mut self) {
         if !self.preview && self.model.lock().unwrap().settings.check_updates {
             self.start_update_check(false);
         }
     }
 
-    pub(super) unsafe fn start_update_check(&mut self, manual: bool) {
+    pub(super) fn start_update_check(&mut self, manual: bool) {
         if self.preview || self.update_busy {
             return;
         }
         self.update_busy = true;
         self.update_manual = manual;
-        let slot = self.update_result.clone();
-        let host = self.host.0 as isize;
-        std::thread::spawn(move || {
+        std::thread::spawn(|| {
             let result = update::fetch_latest();
-            *slot.lock().unwrap() = Some(result);
-            let _ = PostMessageW(Some(HWND(host as *mut _)), UPDATE, WPARAM(0), LPARAM(0));
+            post(move |app| app.update_finished(result));
         });
     }
 
-    pub(super) unsafe fn update_finished(&mut self) {
+    fn update_finished(&mut self, result: Result<String, String>) {
         self.update_busy = false;
-        let Some(result) = self.update_result.lock().unwrap().take() else {
-            return;
-        };
         let manual = std::mem::take(&mut self.update_manual);
         match result {
             Ok(latest) if update::is_newer(&latest, update::CURRENT) => {
@@ -60,17 +54,9 @@ impl App {
         }
     }
 
-    pub(super) unsafe fn open_update_page(&self) {
-        let Some(url) = self.update_found.as_deref().and_then(update::release_url) else {
-            return;
-        };
-        ShellExecuteW(
-            Some(self.host),
-            w!("open"),
-            PCWSTR(wide(&url).as_ptr()),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        );
+    pub(super) fn open_update_page(&self) {
+        if let Some(url) = self.update_found.as_deref().and_then(update::release_url) {
+            open_uri(&url);
+        }
     }
 }

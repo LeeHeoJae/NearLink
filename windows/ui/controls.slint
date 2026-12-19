@@ -1,0 +1,585 @@
+// Buttons, fields and lists. The stock widgets can't take the Windows high contrast colors or
+// the Android NearLink blue, so these draw themselves and keep roles, names and keyboard use.
+import { Ui } from "theme.slint";
+
+/// A label with its access key underlined.
+export component CaptionText {
+    in property <string> label;
+    in property <color> color;
+    in property <LayoutAlignment> alignment: center;
+
+    HorizontalLayout {
+        alignment: root.alignment;
+        // Left out when empty: an empty text still takes up width.
+        if Ui.caption(root.label).before != "": Text {
+            text: Ui.caption(root.label).before;
+            color: root.color;
+            font-size: Ui.body;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        key := Text {
+            text: Ui.caption(root.label).key;
+            color: root.color;
+            font-size: Ui.body;
+            vertical-alignment: center;
+            accessible-role: none;
+            Rectangle {
+                x: 0;
+                y: (parent.height + key.font-metrics.ascent - key.font-metrics.descent) / 2 + 1px;
+                width: 100%;
+                height: key.text == "" ? 0px : 1px;
+                background: root.color;
+            }
+        }
+
+        Text {
+            text: Ui.caption(root.label).after;
+            color: root.color;
+            font-size: Ui.body;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+export component AppButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    property <bool> hot: touch.has-hover || touch.pressed;
+    property <bool> filled: root.primary && root.enabled;
+    property <color> ink: !root.enabled ? Ui.secondary
+        : root.primary ? Ui.on-accent
+        : root.hot && Ui.contrast ? Ui.on-selected
+        : Ui.text;
+
+    min-height: 34px * Ui.scale;
+    max-height: self.min-height;
+    horizontal-stretch: 0;
+    background: root.filled ? Ui.accent : root.hot && root.enabled ? Ui.selected : Ui.surface;
+    border-width: root.filled ? 0px : 1px;
+    border-color: Ui.border;
+    border-radius: Ui.small-radius;
+
+    accessible-role: button;
+    accessible-label: Ui.plain(root.text);
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) { root.clicked(); }
+    }
+    forward-focus: scope;
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => { root.clicked(); }
+        }
+
+        HorizontalLayout {
+            padding-left: 14px * Ui.scale;
+            padding-right: 14px * Ui.scale;
+            CaptionText {
+                label: root.text;
+                color: root.ink;
+            }
+        }
+    }
+
+    if scope.has-focus: Rectangle {
+        x: 3px;
+        y: 3px;
+        width: root.width - 6px;
+        height: root.height - 6px;
+        border-width: 1px;
+        border-color: root.ink;
+        border-radius: max(0px, root.border-radius - 2px);
+    }
+}
+
+export component AppCheckBox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+
+    public function toggle() {
+        root.checked = !root.checked;
+        scope.focus();
+    }
+
+    min-height: 28px * Ui.scale;
+    max-height: self.min-height;
+
+    accessible-role: checkbox;
+    accessible-label: Ui.plain(root.text);
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggle(); }
+    forward-focus: scope;
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Space) {
+                root.checked = !root.checked;
+                return accept;
+            }
+            return reject;
+        }
+
+        TouchArea {
+            clicked => { root.toggle(); }
+        }
+
+        HorizontalLayout {
+            spacing: 8px * Ui.scale;
+            padding-right: 6px * Ui.scale;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 18px * Ui.scale;
+                    height: 18px * Ui.scale;
+                    background: root.checked ? Ui.accent : Ui.surface;
+                    border-width: 1px;
+                    border-color: root.checked ? Ui.accent : Ui.secondary;
+                    border-radius: Ui.small-radius;
+                    if root.checked: Text {
+                        // CheckMark has the same code point in both Windows icon fonts.
+                        text: "\u{E73E}";
+                        font-family: Ui.icon-font;
+                        font-size: 12px * Ui.scale;
+                        color: Ui.on-accent;
+                        accessible-role: none;
+                    }
+                }
+            }
+
+            CaptionText {
+                label: root.text;
+                color: Ui.text;
+                alignment: start;
+            }
+        }
+    }
+
+    if scope.has-focus: Rectangle {
+        border-width: 1px;
+        border-color: Ui.text;
+        border-radius: Ui.small-radius;
+    }
+}
+
+export component AppTextField inherits Rectangle {
+    in property <string> label;
+    in-out property <string> text <=> input.text;
+    in property <InputType> input-type <=> input.input-type;
+    in property <int> max-length: 48;
+    callback accepted();
+
+    public function select-all() {
+        input.focus();
+        input.select-all();
+    }
+
+    min-height: 32px * Ui.scale;
+    max-height: self.min-height;
+    background: Ui.surface;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Ui.accent : Ui.secondary;
+    border-radius: Ui.small-radius;
+
+    accessible-role: text-input;
+    accessible-label: Ui.plain(root.label);
+    accessible-value: root.text;
+    accessible-action-set-value(value) => { root.text = Ui.truncate(value, root.max-length); }
+    forward-focus: input;
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: Ui.t("Undo");
+                activated => { input.undo(); }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: Ui.t("Cut");
+                enabled: input.has-selection;
+                activated => { input.cut(); }
+            }
+
+            MenuItem {
+                title: Ui.t("Copy");
+                enabled: input.has-selection;
+                activated => { input.copy(); }
+            }
+
+            MenuItem {
+                title: Ui.t("Paste");
+                activated => { input.paste(); }
+            }
+
+            MenuItem {
+                title: Ui.t("Select all");
+                activated => { input.select-all(); }
+            }
+        }
+
+        clip := Rectangle {
+            x: 8px * Ui.scale;
+            width: root.width - 16px * Ui.scale;
+            height: 100%;
+            clip: true;
+            input := TextInput {
+                property <length> offset;
+                x: min(0px, max(clip.width - self.width - self.text-cursor-width, self.offset));
+                width: max(clip.width - self.text-cursor-width, self.preferred-width);
+                height: 100%;
+                vertical-alignment: center;
+                font-size: Ui.body;
+                color: Ui.text;
+                selection-background-color: Ui.accent;
+                selection-foreground-color: Ui.on-accent;
+                accessible-role: none;
+                cursor-position-changed(position) => {
+                    if (position.x + self.offset < 0px) {
+                        self.offset = -position.x;
+                    } else if (position.x + self.offset > clip.width - self.text-cursor-width) {
+                        self.offset = clip.width - position.x - self.text-cursor-width;
+                    }
+                }
+                edited => {
+                    if (self.text.character-count > root.max-length) {
+                        self.text = Ui.truncate(self.text, root.max-length);
+                    }
+                }
+                accepted => { root.accepted(); }
+            }
+        }
+    }
+}
+
+/// A vertical scroll view that only shows its bar when the content doesn't fit.
+export component ScrollArea inherits Rectangle {
+    in property <length> content-height;
+    in-out property <length> offset <=> flick.content-y;
+    out property <bool> overflows: root.content-height > root.height + 1px;
+    out property <length> bar-width: root.overflows ? 12px : 0px;
+    property <length> travel: root.content-height - root.height;
+
+    public function reveal(top: length, size: length) {
+        if (top + flick.content-y < 0px) {
+            flick.content-y = -top;
+        } else if (top + size + flick.content-y > root.height) {
+            flick.content-y = root.height - top - size;
+        }
+    }
+
+    clip: true;
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        content-width: root.width;
+        content-height: max(root.height, root.content-height);
+        @children
+    }
+
+    if root.overflows: bar := TouchArea {
+        property <length> grab-offset;
+        x: root.width - self.width;
+        width: 12px;
+        thumb := Rectangle {
+            x: 4px;
+            width: bar.has-hover || bar.pressed ? 6px : 4px;
+            height: max(24px, root.height * root.height / root.content-height);
+            y: -flick.content-y / root.travel * (root.height - self.height);
+            border-radius: Ui.contrast ? 0px : self.width / 2;
+            background: Ui.secondary;
+        }
+
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                // Grabbing the thumb keeps it under the pointer; the track centers it there.
+                self.grab-offset = self.mouse-y >= thumb.y && self.mouse-y <= thumb.y + thumb.height
+                    ? self.mouse-y - thumb.y : thumb.height / 2;
+                self.moved();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                flick.content-y = -max(0px, min(root.travel,
+                    (self.mouse-y - self.grab-offset) / (root.height - thumb.height) * root.travel));
+            }
+        }
+    }
+}
+
+/// One focusable row. The list is a single tab stop; arrow keys move between rows.
+export component ListRow inherits Rectangle {
+    in property <int> index;
+    in property <int> count;
+    in property <int> current: -1;
+    in property <string> spoken;
+    /// Rows a Page Up or Page Down moves by.
+    in property <int> page: 5;
+    /// Set by the list when the current row should take keyboard focus.
+    in property <bool> focus-due;
+    out property <bool> selected: root.index == root.current;
+    out property <bool> has-focus: scope.has-focus;
+    callback pick(index: int, take-focus: bool);
+    callback focus-taken();
+    callback activated();
+    callback clicked();
+    callback menu-requested(x: length, y: length);
+
+    property <bool> due: root.selected && root.focus-due;
+    changed due => {
+        if (root.due) {
+            scope.focus();
+            root.focus-taken();
+        }
+    }
+
+    function go(target: int) {
+        root.pick(max(0, min(root.count - 1, target)), true);
+    }
+
+    accessible-role: list-item;
+    accessible-label: root.spoken;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-item-index: root.index;
+    accessible-item-count: root.count;
+    accessible-action-default => { root.pick(root.index, true); }
+
+    scope := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: root.index == max(0, root.current);
+        focus-gained => {
+            if (!root.selected) { root.pick(root.index, false); }
+        }
+        key-pressed(event) => {
+            if (event.modifiers.alt || event.modifiers.control) { return reject; }
+            if (event.text == Key.UpArrow) { root.go(root.index - 1); return accept; }
+            if (event.text == Key.DownArrow) { root.go(root.index + 1); return accept; }
+            if (event.text == Key.Home) { root.go(0); return accept; }
+            if (event.text == Key.End) { root.go(root.count - 1); return accept; }
+            if (event.text == Key.PageUp) { root.go(root.index - root.page); return accept; }
+            if (event.text == Key.PageDown) { root.go(root.index + root.page); return accept; }
+            if (event.text == Key.Return) { root.activated(); return accept; }
+            if (event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift)) {
+                root.menu-requested(32px, 32px);
+                return accept;
+            }
+            return reject;
+        }
+
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    root.pick(root.index, false);
+                    scope.focus();
+                }
+                if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                    root.menu-requested(self.mouse-x, self.mouse-y);
+                }
+            }
+            clicked => { root.clicked(); }
+            double-clicked => { root.activated(); }
+        }
+    }
+
+    @children
+}
+
+/// A bordered single-line text list.
+export component TextList inherits Rectangle {
+    in property <[string]> items;
+    in property <string> label;
+    in-out property <int> current: -1;
+    callback activated();
+    callback clicked();
+    callback picked();
+
+    property <length> row-height: 30px * Ui.scale;
+    property <bool> focus-due;
+
+    public function focus-current() {
+        if (root.items.length > 0) {
+            root.current = max(0, root.current);
+            root.focus-due = true;
+        }
+    }
+
+    function pick(index: int, take-focus: bool) {
+        root.current = index;
+        root.focus-due = take-focus;
+        area.reveal(index * root.row-height, root.row-height);
+        root.picked();
+    }
+
+    background: Ui.surface;
+    border-width: 1px;
+    border-color: Ui.secondary;
+    border-radius: Ui.small-radius;
+    accessible-role: list;
+    accessible-label: root.label;
+
+    area := ScrollArea {
+        x: 2px;
+        y: 2px;
+        width: root.width - 4px;
+        height: root.height - 4px;
+        content-height: root.items.length * root.row-height;
+        for item[index] in root.items: row := ListRow {
+            y: index * root.row-height;
+            height: root.row-height;
+            width: area.width - area.bar-width;
+            index: index;
+            count: root.items.length;
+            current: root.current;
+            spoken: item;
+            focus-due: root.focus-due;
+            pick(target, take-focus) => { root.pick(target, take-focus); }
+            focus-taken => { root.focus-due = false; }
+            activated => { root.activated(); }
+            clicked => { root.clicked(); }
+            background: self.selected ? Ui.selected : transparent;
+            border-radius: Ui.small-radius;
+            border-width: self.has-focus ? 1px : 0px;
+            border-color: Ui.contrast ? Ui.on-selected : Ui.accent;
+            Text {
+                x: 8px * Ui.scale;
+                width: parent.width - 16px * Ui.scale;
+                height: 100%;
+                text: item;
+                color: row.selected ? Ui.on-selected : Ui.text;
+                font-size: Ui.body;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+/// A drop-down choice. Arrow keys change it in place, like the Windows control.
+export component AppSelect inherits Rectangle {
+    in property <string> label;
+    in property <[string]> items;
+    in-out property <int> current;
+
+    public function open() {
+        popup.show();
+    }
+
+    function choose(index: int) {
+        root.current = index;
+        popup.close();
+    }
+
+    function step(by: int) {
+        root.current = max(0, min(root.items.length - 1, root.current + by));
+    }
+
+    min-height: 32px * Ui.scale;
+    max-height: self.min-height;
+    background: touch.has-hover ? Ui.selected : Ui.surface;
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus ? Ui.accent : Ui.secondary;
+    border-radius: Ui.small-radius;
+
+    accessible-role: combobox;
+    accessible-label: Ui.plain(root.label);
+    accessible-value: root.items[root.current];
+    accessible-expandable: true;
+    accessible-expanded: popup.is-open;
+    accessible-action-expand => { root.open(); }
+    accessible-action-default => { root.open(); }
+    forward-focus: scope;
+
+    property <color> ink: touch.has-hover ? Ui.on-selected : Ui.text;
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.F4
+                || (event.modifiers.alt && event.text == Key.DownArrow)) {
+                root.open();
+                return accept;
+            }
+            if (event.text == Key.UpArrow) { root.step(-1); return accept; }
+            if (event.text == Key.DownArrow) { root.step(1); return accept; }
+            return reject;
+        }
+        touch := TouchArea {
+            clicked => {
+                scope.focus();
+                root.open();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px * Ui.scale;
+        padding-right: 10px * Ui.scale;
+        spacing: 8px * Ui.scale;
+        Text {
+            horizontal-stretch: 1;
+            text: root.items[root.current];
+            color: root.ink;
+            font-size: Ui.body;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        Text {
+            text: "\u{E70D}";
+            font-family: Ui.icon-font;
+            font-size: 10px * Ui.scale;
+            color: root.ink;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+
+    popup := PopupWindow {
+        y: root.height + 2px;
+        width: root.width;
+        height: min(5, root.items.length) * 30px * Ui.scale + 4px;
+        close-policy: close-on-click-outside;
+        FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    popup.close();
+                    return accept;
+                }
+                return reject;
+            }
+            list := TextList {
+                width: 100%;
+                height: 100%;
+                label: Ui.plain(root.label);
+                items: root.items;
+                init => {
+                    self.current = root.current;
+                    self.focus-current();
+                }
+                activated => { root.choose(self.current); }
+                clicked => { root.choose(self.current); }
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-//! Fluent-inspired color and type over native Win32 controls. No private UXTheme APIs.
+//! Fluent-inspired palette from the Windows theme, contrast and text size settings.
 #![allow(unsafe_op_in_unsafe_fn)]
 use windows::{
     Win32::{
@@ -90,8 +90,6 @@ pub struct Theme {
     pub border: COLORREF,
     /// Caution text for lost connections and old values; always paired with words.
     pub warning: COLORREF,
-    pub brush: HBRUSH,
-    pub surface_brush: HBRUSH,
 }
 impl Theme {
     pub unsafe fn load() -> Self {
@@ -202,8 +200,6 @@ impl Theme {
             on_selected,
             border,
             warning,
-            brush: CreateSolidBrush(background),
-            surface_brush: CreateSolidBrush(surface),
         }
     }
     pub unsafe fn window(&self, hwnd: HWND) {
@@ -227,60 +223,37 @@ impl Theme {
         );
     }
 }
-impl Drop for Theme {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteObject(self.brush.into());
-            let _ = DeleteObject(self.surface_brush.into());
-        }
-    }
-}
-pub unsafe fn cloak(hwnd: HWND, value: bool) {
-    let value = BOOL::from(value);
-    let _ = DwmSetWindowAttribute(
-        hwnd,
-        DWMWA_CLOAK,
-        (&value as *const BOOL).cast(),
-        size_of::<BOOL>() as u32,
+
+/// Windows 11 ships Segoe Fluent Icons; MDL2 Assets has the same code points on Windows 10.
+pub unsafe fn icon_font() -> &'static str {
+    const FLUENT: &str = "Segoe Fluent Icons";
+    let font = CreateFontW(
+        -24,
+        0,
+        0,
+        0,
+        FW_NORMAL.0 as i32,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
+        DEFAULT_PITCH.0 as u32,
+        w!("Segoe Fluent Icons"),
     );
-}
-pub unsafe fn fill(dc: HDC, rect: &RECT, color: COLORREF) {
-    let brush = CreateSolidBrush(color);
-    FillRect(dc, rect, brush);
-    let _ = DeleteObject(brush.into());
-}
-/// Windows 11 style rounded surface; a zero radius (high contrast) stays square.
-pub unsafe fn round(dc: HDC, rect: &RECT, color: COLORREF, border: Option<COLORREF>, radius: i32) {
-    let brush = CreateSolidBrush(color);
-    let pen = CreatePen(PS_SOLID, 1, border.unwrap_or(color));
-    let old_brush = SelectObject(dc, brush.into());
-    let old_pen = SelectObject(dc, pen.into());
-    if radius > 0 {
-        let _ = RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, radius * 2, radius * 2);
-    } else {
-        let _ = Rectangle(dc, rect.left, rect.top, rect.right, rect.bottom);
-    }
-    SelectObject(dc, old_pen);
-    SelectObject(dc, old_brush);
-    let _ = DeleteObject(pen.into());
-    let _ = DeleteObject(brush.into());
-}
-pub unsafe fn text(
-    dc: HDC,
-    font: HFONT,
-    color: COLORREF,
-    value: &str,
-    mut rect: RECT,
-    flags: DRAW_TEXT_FORMAT,
-) {
-    // An empty slice would hand DrawText a dangling pointer.
-    if value.is_empty() {
-        return;
-    }
+    // GDI substitutes another face when the requested one is missing.
+    let dc = GetDC(None);
     let old = SelectObject(dc, font.into());
-    SetTextColor(dc, color);
-    SetBkMode(dc, TRANSPARENT);
-    let mut value: Vec<_> = value.encode_utf16().collect();
-    DrawTextW(dc, &mut value, &mut rect, flags | DT_NOPREFIX);
+    let mut name = [0u16; 64];
+    let length = GetTextFaceW(dc, Some(&mut name)).max(1) as usize;
     SelectObject(dc, old);
+    ReleaseDC(None, dc);
+    let _ = DeleteObject(font.into());
+    if String::from_utf16_lossy(&name[..length - 1]) == FLUENT {
+        FLUENT
+    } else {
+        "Segoe MDL2 Assets"
+    }
 }

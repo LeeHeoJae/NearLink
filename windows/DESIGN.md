@@ -27,8 +27,9 @@ components:
 
 Operate mode: a small resident battery receiver for a person working at a Windows PC.
 The user pins Fluent Design / Windows 11 conventions and the Android NearLink identity.
-Keep native Rust + Win32, OS title bars, system menus, keyboard navigation and UI Automation.
-No browser engine, framework runtime, wallpaper-derived brand color or decorative motion.
+Keep native Rust with Slint windows, OS title bars, system menus, keyboard navigation and UI
+Automation. Win32 keeps the tray icon, balloons and window ownership.
+No browser engine, separately installed runtime, wallpaper-derived brand color or decorative motion.
 
 ## Colors
 
@@ -46,7 +47,7 @@ Do not replace OS title bars or their accessible minimize/maximize/close control
 
 ## Layout
 
-Main window starts at 720 by 760 logical units; minimum 620 by 520.
+Main window content starts at 720 by 728 logical units; minimum 600 by 480.
 The device list fills the available height. Each 68-unit row follows the Windows Settings
 device card: battery glyph, name over a compact status line (connection · freshness · age),
 and the reading with a charging label on the right. Scroll vertically for more devices.
@@ -67,8 +68,9 @@ rectangles. High contrast disables requested rounding. No pill-shaped containers
 
 ## Components
 
-Native list view with custom drawing preserves a full accessible text string per device,
-selection, arrow keys, scroll and focus. Native buttons retain names, mnemonics and roles.
+`ui/controls.slint` draws the buttons, fields and lists, because the stock Slint widgets cannot
+take the Windows high contrast colors or NearLink blue. Each device row exposes a full accessible
+text string, selection, arrow keys, scroll and focus. Buttons keep names, access keys and roles.
 Add device uses a separate owned window: scanning/pairing needs protected focus.
 Alias and notifications/startup also use short owned dialogs. Existing copy is retained.
 15 minutes without battery data marks an old value, independently of BLE connection.
@@ -79,7 +81,7 @@ never starts BLE, saves fixtures, changes startup or raises battery notification
 ## Do's and Don'ts
 
 Preserve NearLink blue, concise copy in every language (English is the source text, Korean the first translation) and Android information order. Leave room in fixed layouts for longer translations.
-Use native system menus and controls, system contrast colors and visible keyboard focus.
+Use native system menus, system contrast colors and visible keyboard focus.
 Avoid giant metrics, decorative icons, nested cards, excessive rounding and color-only states.
 The battery glyph is informational; lost connections and old values use caution text color
 (#9D5D00 light, #FCE100 dark) next to their words, and muted readings dim to secondary.

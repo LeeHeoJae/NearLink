@@ -1,6 +1,119 @@
-use super::*;
-use super::startup::{set_startup, startup_enabled};
+//! Add device, nickname, settings and remove confirmation. One dialog is open at a time, owned
+//! by the management window, which is disabled meanwhile.
+use super::{
+    startup::{set_startup, startup_enabled},
+    window::{Target, hwnd},
+    *,
+};
 use crate::config::{MAX_LOW_THRESHOLD, MIN_LOW_THRESHOLD};
+use slint::CloseRequestResponse;
+
+const MAX_NICKNAME: usize = 48;
+const MAX_PEERS: usize = 16;
+
+/// What the tray icon shows; the order matches the drop-down and the tray menu.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum TrayChoice {
+    Outline,
+    Lowest,
+    Device(u64),
+}
+
+impl TrayChoice {
+    pub(super) fn current(settings: &config::Settings) -> Self {
+        match settings.tray_peer {
+            Some(address) => Self::Device(address),
+            None if settings.tray_lowest => Self::Lowest,
+            None => Self::Outline,
+        }
+    }
+
+    pub(super) fn apply(self, settings: &mut config::Settings) {
+        settings.tray_lowest = self == Self::Lowest;
+        settings.tray_peer = match self {
+            Self::Device(address) => Some(address),
+            _ => None,
+        };
+    }
+
+    /// Every choice with its label.
+    pub(super) fn all(model: &Model) -> Vec<(Self, String)> {
+        let mut choices = vec![
+            (Self::Outline, t("Battery outline (default)").to_string()),
+            (Self::Lowest, t("Show lowest battery level").to_string()),
+        ];
+        choices.extend(model.peers.iter().map(|(address, peer)| {
+            let label = tf("Show {0} level as number", &[&peer.saved.label()]);
+            (Self::Device(*address), label)
+        }));
+        choices
+    }
+}
+
+pub(super) enum Dialog {
+    Add {
+        view: AddDialog,
+        found: Rc<VecModel<SharedString>>,
+    },
+    Nickname {
+        view: NicknameDialog,
+        address: u64,
+    },
+    Settings {
+        view: SettingsDialog,
+        choices: Vec<TrayChoice>,
+    },
+    Remove {
+        view: RemoveDialog,
+        address: u64,
+    },
+}
+
+/// Runs the same code for whichever component the dialog holds.
+macro_rules! each {
+    ($dialog:expr, $view:ident => $body:expr) => {
+        match $dialog {
+            Dialog::Add { view: $view, .. } => $body,
+            Dialog::Nickname { view: $view, .. } => $body,
+            Dialog::Settings { view: $view, .. } => $body,
+            Dialog::Remove { view: $view, .. } => $body,
+        }
+    };
+}
+
+impl Dialog {
+    pub(super) fn window(&self) -> &slint::Window {
+        each!(self, view => view.window())
+    }
+
+    pub(super) fn paint(&self, app: &App) {
+        each!(self, view => app.paint(view))
+    }
+
+    pub(super) fn show(&self) {
+        let _ = each!(self, view => view.show());
+        if let Self::Nickname { view, .. } = self {
+            view.invoke_focus_start();
+        }
+    }
+
+    fn hide(&self) {
+        let _ = each!(self, view => view.hide());
+    }
+
+    pub(super) fn set_room(&self, room: (f32, f32)) {
+        each!(self, view => {
+            let ui = view.global::<Ui>();
+            ui.set_room_width(room.0);
+            ui.set_room_height(room.1);
+        })
+    }
+
+    /// Logical content height at 100% text size, from the component itself.
+    pub(super) fn height(&self) -> f32 {
+        each!(self, view => view.get_content_height())
+    }
+}
 
 /// Discovery rows say when a device is already on this PC's list, so it is not added twice.
 fn discovered_label(model: &Model, peer: &crate::model::Discovered) -> String {
@@ -11,299 +124,177 @@ fn discovered_label(model: &Model, peer: &crate::model::Discovered) -> String {
     }
 }
 
+fn nickname(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NICKNAME)
+        .collect()
+}
+
+fn threshold(text: &str) -> Option<u8> {
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|value| (MIN_LOW_THRESHOLD..=MAX_LOW_THRESHOLD).contains(value))
+}
+
 impl App {
-    pub(super) unsafe fn close_dialog(&mut self) {
-        if let Some(dialog) = self.dialog.take() {
-            self.engine.cancel_scan();
-            self.model.lock().unwrap().scanning = false;
-            let _ = EnableWindow(self.main, true);
-            let _ = DestroyWindow(dialog.hwnd);
-            let _ = SetForegroundWindow(self.main);
+    /// Whether a dialog is already open; it then comes to the front instead of a second one.
+    fn dialog_open(&self) -> bool {
+        let Some(dialog) = &self.dialog else {
+            return false;
+        };
+        if let Some(hwnd) = hwnd(dialog.window()) {
+            unsafe {
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+        true
+    }
+
+    fn open(&mut self, dialog: Result<Dialog, slint::PlatformError>) {
+        match dialog {
+            Ok(dialog) => {
+                each!(&dialog, view => self.connect(view));
+                dialog.window().on_close_requested(|| {
+                    post(App::close_dialog);
+                    CloseRequestResponse::KeepWindowShown
+                });
+                self.dialog = Some(dialog);
+                self.bring_up(Target::Dialog);
+            }
+            Err(error) => report(error.to_string()),
         }
     }
 
-    pub(super) unsafe fn open_dialog(&mut self, kind: Kind) {
-        if let Some(dialog) = &self.dialog {
-            let _ = SetForegroundWindow(dialog.hwnd);
+    pub(super) fn close_dialog(&mut self) {
+        let Some(dialog) = self.dialog.take() else {
+            return;
+        };
+        if matches!(dialog, Dialog::Add { .. }) {
+            self.engine.cancel_scan();
+            self.model.lock().unwrap().scanning = false;
+        }
+        unsafe {
+            // Enable the owner first, or Windows activates some other app's window.
+            if let Some(main) = self.main_hwnd() {
+                let _ = EnableWindow(main, true);
+                dialog.hide();
+                if IsWindowVisible(main).as_bool() {
+                    let _ = SetForegroundWindow(main);
+                }
+            }
+        }
+    }
+
+    pub(super) fn open_add(&mut self) {
+        if self.dialog_open() {
             return;
         }
-        if self.font.is_invalid() {
-            self.update_font();
-        }
-        let title = match kind {
-            Kind::Add => t("Add device"),
-            Kind::Alias(_) => t("Device nickname"),
-            Kind::Settings => t("Settings"),
-        };
-        let height = match kind {
-            Kind::Add => 450,
-            Kind::Settings => 390,
-            Kind::Alias(_) => 300,
-        };
-        let hwnd = match CreateWindowExW(
-            WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT,
-            CLASS,
-            PCWSTR(wide(title).as_ptr()),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            self.s(600),
-            self.s(height),
-            Some(self.main),
-            None,
-            Some(self.instance),
-            None,
-        ) {
-            Ok(hwnd) => hwnd,
-            Err(error) => {
-                fatal(&error.to_string());
-                return;
-            }
-        };
-        let info = self.control(hwnd, w!("STATIC"), "", WINDOW_STYLE::default(), 300);
-        let mut list = HWND::default();
-        let mut input = HWND::default();
-        match kind {
-            Kind::Add => {
-                self.place(info, 20, 18, 545, 52);
-                let _ = SetWindowTextW(
-                    info,
-                    pw("On Android NearLink, tap Prepare to connect.\r\nSelect the discovered device and connect to start pairing."),
-                );
-                list = self.control(
-                    hwnd,
-                    w!("LISTBOX"),
-                    "",
-                    WS_BORDER
-                        | WS_VSCROLL
-                        | WS_TABSTOP
-                        | WINDOW_STYLE(LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32),
-                    LIST,
-                );
-                self.place(list, 20, 82, 545, 190);
-                self.place(self.button(hwnd, t("&Rescan"), SEARCH), 20, 288, 122, 34);
-                self.place(
-                    self.button(hwnd, t("&Bluetooth settings"), BT_SETTINGS),
-                    150,
-                    288,
-                    162,
-                    34,
-                );
-                self.place(
-                    self.button(hwnd, t("&Connect selected device"), CONNECT),
-                    320,
-                    288,
-                    245,
-                    34,
-                );
-                let status =
-                    self.control(hwnd, w!("STATIC"), t("Searching…"), WINDOW_STYLE::default(), 301);
-                self.place(status, 20, 335, 545, 65);
-            }
-            Kind::Alias(address) => {
-                self.place(info, 20, 20, 545, 50);
-                let _ = SetWindowTextW(
-                    info,
-                    pw("&Nickname\r\nLeave it empty to use the Bluetooth device name."),
-                );
-                input = self.control(
-                    hwnd,
-                    w!("EDIT"),
-                    "",
-                    WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-                    INPUT,
-                );
-                send(input, EM_SETLIMITTEXT, WPARAM(48), LPARAM(0));
-                if let Some(peer) = self.model.lock().unwrap().peers.get(&address) {
-                    let _ = SetWindowTextW(input, PCWSTR(wide(&peer.saved.alias).as_ptr()));
-                }
-                self.place(input, 20, 82, 545, 32);
-                self.place(self.button(hwnd, t("&Save"), SAVE), 350, 172, 100, 34);
-                self.place(self.button(hwnd, t("Cancel"), CANCEL), 465, 172, 100, 34);
-            }
-            Kind::Settings => {
-                self.place(info, 20, 16, 545, 24);
-                let _ = SetWindowTextW(info, pw("Notifications and startup"));
-                let model = self.model.lock().unwrap();
-                let settings = &model.settings;
-                let alerts = self.control(
-                    hwnd,
-                    w!("BUTTON"),
-                    t("&Low battery alert"),
-                    WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-                    ALERTS,
-                );
-                self.place(alerts, 20, 54, 205, 28);
-                set_checked(alerts, settings.notifications);
-                // Screen readers name an edit box after the static text just before it; the
-                // checkbox beside it is not one, so a hidden label gives the box its name.
-                let name = self.control(hwnd, w!("STATIC"), t("Low battery threshold (%)"), WINDOW_STYLE::default(), 305);
-                let _ = ShowWindow(name, SW_HIDE);
-                input = self.control(
-                    hwnd,
-                    w!("EDIT"),
-                    &settings.low_threshold.to_string(),
-                    WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_NUMBER as u32),
-                    INPUT,
-                );
-                self.place(input, 230, 54, 50, 28);
-                let unit = self.control(
-                    hwnd,
-                    w!("STATIC"),
-                    t("% or below · Not while charging"),
-                    WINDOW_STYLE::default(),
-                    301,
-                );
-                self.place(unit, 288, 58, 277, 26);
-                let full = self.control(
-                    hwnd,
-                    w!("BUTTON"),
-                    t("Notify when &fully charged (100%)"),
-                    WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-                    FULL,
-                );
-                self.place(full, 20, 94, 400, 28);
-                set_checked(full, settings.full_notifications);
-                let startup = self.control(
-                    hwnd,
-                    w!("BUTTON"),
-                    t("Start in the tray when I sign in to &Windows"),
-                    WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-                    STARTUP,
-                );
-                self.place(startup, 20, 134, 510, 28);
-                set_checked(startup, startup_enabled());
-                let updates = self.control(
-                    hwnd,
-                    w!("BUTTON"),
-                    t("Check for &updates automatically"),
-                    WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
-                    UPDATES,
-                );
-                self.place(updates, 20, 174, 380, 28);
-                set_checked(updates, settings.check_updates);
-                self.place(self.button(hwnd, t("Check &now"), CHECK_NOW), 410, 171, 155, 34);
-                // The label precedes the drop-down so its mnemonic focuses the drop-down.
-                let label =
-                    self.control(hwnd, w!("STATIC"), t("&Tray icon"), WINDOW_STYLE::default(), 302);
-                self.place(label, 20, 222, 150, 24);
-                let tray = self.control(
-                    hwnd,
-                    w!("COMBOBOX"),
-                    "",
-                    WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
-                    TRAY_ICON,
-                );
-                self.place(tray, 180, 218, 385, 200);
-                if self.theme.dark && !self.theme.contrast {
-                    let _ = SetWindowTheme(tray, w!("DarkMode_CFD"), None);
-                }
-                let mut choices = vec![
-                    (t("Battery outline (default)").to_string(), TRAY_OUTLINE),
-                    (t("Show lowest battery level").to_string(), TRAY_LOWEST),
-                ];
-                for (address, peer) in &model.peers {
-                    let label = tf("Show {0} level as number", &[&peer.saved.label()]);
-                    choices.push((label, *address as isize));
-                }
-                let current = match settings.tray_peer {
-                    Some(address) => address as isize,
-                    None if settings.tray_lowest => TRAY_LOWEST,
-                    None => TRAY_OUTLINE,
-                };
-                let mut selected = 0;
-                for (index, (label, data)) in choices.iter().enumerate() {
-                    send(tray, CB_ADDSTRING, WPARAM(0), LPARAM(wide(label).as_ptr() as isize));
-                    send(tray, CB_SETITEMDATA, WPARAM(index), LPARAM(*data));
-                    if *data == current {
-                        selected = index;
-                    }
-                }
-                send(tray, CB_SETCURSEL, WPARAM(selected), LPARAM(0));
-                self.place(self.button(hwnd, t("&Save"), SAVE), 350, 292, 100, 34);
-                self.place(self.button(hwnd, t("Cancel"), CANCEL), 465, 292, 100, 34);
-            }
-        }
-        let scan = matches!(kind, Kind::Add);
-        self.dialog = Some(Dialog {
-            hwnd,
-            kind,
-            list,
-            input,
-        });
-        self.layout_dialog();
-        self.theme.window(hwnd);
-        let _ = EnableWindow(self.main, false);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, self.callback as isize);
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
-        if !input.is_invalid() {
-            let _ = SetFocus(Some(input));
-        } else if !list.is_invalid() {
-            let _ = SetFocus(Some(list));
-        }
-        if scan && !self.preview {
+        let found = Rc::new(VecModel::default());
+        self.open(AddDialog::new().map(|view| {
+            view.set_found(found.clone().into());
+            Dialog::Add { view, found }
+        }));
+        if !self.preview {
             self.engine.scan();
         }
         self.refresh_dialog();
-        let _ = PostMessageW(Some(self.host), REDRAW, WPARAM(0), LPARAM(0));
     }
 
-    pub(super) unsafe fn refresh_dialog(&self) {
-        let Some(dialog) = &self.dialog else {
+    pub(super) fn open_nickname(&mut self) {
+        let Some(address) = self.selected() else {
             return;
         };
-        if !matches!(dialog.kind, Kind::Add) {
+        if self.dialog_open() {
             return;
         }
-        let model = self.model.lock().unwrap();
-        let selected = send(dialog.list, LB_GETCURSEL, WPARAM(0), LPARAM(0)).0;
-        let count = send(dialog.list, LB_GETCOUNT, WPARAM(0), LPARAM(0)).0;
-        let changed = count != model.discovered.len() as isize
-            || model.discovered.iter().enumerate().any(|(row, peer)| {
-                let length = send(dialog.list, LB_GETTEXTLEN, WPARAM(row), LPARAM(0)).0;
-                if length < 0 {
-                    return true;
-                }
-                let mut text = vec![0; length as usize + 1];
-                send(
-                    dialog.list,
-                    LB_GETTEXT,
-                    WPARAM(row),
-                    LPARAM(text.as_mut_ptr() as isize),
-                );
-                text != wide(&discovered_label(&model, peer))
-            });
-        if changed {
-            send(dialog.list, WM_SETREDRAW, WPARAM(0), LPARAM(0));
-            send(dialog.list, LB_RESETCONTENT, WPARAM(0), LPARAM(0));
-            for peer in &model.discovered {
-                send(
-                    dialog.list,
-                    LB_ADDSTRING,
-                    WPARAM(0),
-                    LPARAM(wide(&discovered_label(&model, peer)).as_ptr() as isize),
-                );
-            }
-            if selected >= 0 {
-                send(
-                    dialog.list,
-                    LB_SETCURSEL,
-                    WPARAM(selected as usize),
-                    LPARAM(0),
-                );
-            }
-            send(dialog.list, WM_SETREDRAW, WPARAM(1), LPARAM(0));
-            let _ = InvalidateRect(Some(dialog.list), None, true);
+        let alias = self
+            .model
+            .lock()
+            .unwrap()
+            .peers
+            .get(&address)
+            .map(|peer| peer.saved.alias.clone())
+            .unwrap_or_default();
+        self.open(NicknameDialog::new().map(|view| {
+            view.set_nickname(alias.into());
+            Dialog::Nickname { view, address }
+        }));
+    }
+
+    pub(super) fn open_settings(&mut self) {
+        if self.dialog_open() {
+            return;
         }
-        enable_if_changed(
-            GetDlgItem(Some(dialog.hwnd), SEARCH as i32).unwrap_or_default(),
-            !model.scanning,
-        );
-        enable_if_changed(
-            GetDlgItem(Some(dialog.hwnd), CONNECT as i32).unwrap_or_default(),
-            selected >= 0 && (selected as usize) < model.discovered.len(),
-        );
+        let (settings, choices) = {
+            let model = self.model.lock().unwrap();
+            (model.settings.clone(), TrayChoice::all(&model))
+        };
+        self.open(SettingsDialog::new().map(|view| {
+            view.set_low_alert(settings.notifications);
+            view.set_threshold(settings.low_threshold.to_string().into());
+            view.set_full_alert(settings.full_notifications);
+            view.set_startup(unsafe { startup_enabled() });
+            view.set_updates(settings.check_updates);
+            let current = TrayChoice::current(&settings);
+            let (choices, labels): (Vec<_>, Vec<SharedString>) = choices
+                .into_iter()
+                .map(|(choice, label)| (choice, label.into()))
+                .unzip();
+            view.set_tray_choices(Rc::new(VecModel::from(labels)).into());
+            let row = choices.iter().position(|choice| *choice == current);
+            view.set_tray_choice(row.unwrap_or(0) as i32);
+            Dialog::Settings { view, choices }
+        }));
+    }
+
+    pub(super) fn open_remove(&mut self) {
+        let Some(address) = self.selected() else {
+            return;
+        };
+        if self.dialog_open() {
+            return;
+        }
+        let label = self
+            .model
+            .lock()
+            .unwrap()
+            .peers
+            .get(&address)
+            .map(|peer| peer.saved.label().to_string())
+            .unwrap_or_default();
+        self.open(RemoveDialog::new().map(|view| {
+            view.set_question(
+                tf(
+                    "Remove {0} from this PC's list?\nWindows pairing is kept. To also stop Android from sending, stop the connection in the Android app.",
+                    &[&label],
+                )
+                .into(),
+            );
+            Dialog::Remove { view, address }
+        }));
+    }
+
+    pub(super) fn refresh_dialog(&self) {
+        let Some(Dialog::Add { view, found }) = &self.dialog else {
+            return;
+        };
+        let model = self.model.lock().unwrap();
+        let labels: Vec<SharedString> = model
+            .discovered
+            .iter()
+            .map(|peer| discovered_label(&model, peer).into())
+            .collect();
+        if !found.iter().eq(labels.iter().cloned()) {
+            // A new search starts over, so a choice from the previous one must not carry over.
+            if view.get_current() >= labels.len() as i32 {
+                view.set_current(-1);
+            }
+            found.set_vec(labels);
+        }
+        view.set_scanning(model.scanning);
         let status = if model.scanning {
             tf(
                 "Looking for devices… {0} found · The search ends in 15 seconds.",
@@ -318,64 +309,45 @@ impl App {
                 model.discovered.len(),
             )
         };
-        set_text_if_changed(
-            GetDlgItem(Some(dialog.hwnd), 301).unwrap_or_default(),
-            &status,
-        );
+        view.set_status(status.into());
     }
 
-    pub(super) unsafe fn connect_selected(&mut self) {
-        let Some(dialog) = &self.dialog else {
+    pub(super) fn connect_selected(&mut self) {
+        let Some(Dialog::Add { view, .. }) = &self.dialog else {
             return;
         };
-        let index = send(dialog.list, LB_GETCURSEL, WPARAM(0), LPARAM(0)).0;
-        if index < 0 {
+        let Ok(index) = usize::try_from(view.get_current()) else {
             return;
-        }
-        let candidate = self
-            .model
-            .lock()
-            .unwrap()
-            .discovered
-            .get(index as usize)
-            .cloned();
-        let Some(candidate) = candidate else {
+        };
+        let Some(candidate) = self.model.lock().unwrap().discovered.get(index).cloned() else {
             return;
         };
         // Only this thread adds peers, so the limit checked here still holds in the change below.
         let full = {
             let peers = &self.model.lock().unwrap().settings.peers;
-            peers.len() >= 16 && !peers.iter().any(|peer| peer.address == candidate.address)
+            peers.len() >= MAX_PEERS && !peers.iter().any(|peer| peer.address == candidate.address)
         };
         if full {
-            warn(
-                dialog.hwnd,
-                t("You can add up to 16 devices. Remove an unused device first."),
+            view.set_problem(
+                t("You can add up to 16 devices. Remove an unused device first.").into(),
             );
             return;
         }
         if let Err(error) = self.change_settings(|settings| {
-            if !settings
+            match settings
                 .peers
-                .iter()
-                .any(|peer| peer.address == candidate.address)
+                .iter_mut()
+                .find(|peer| peer.address == candidate.address)
             {
-                settings.peers.push(SavedPeer::new(
+                Some(peer) => peer.enabled = true,
+                None => settings.peers.push(SavedPeer::new(
                     candidate.address,
                     candidate.name.clone(),
                     candidate.random_address,
-                ));
-            }
-            if let Some(peer) = settings
-                .peers
-                .iter_mut()
-                .find(|p| p.address == candidate.address)
-            {
-                peer.enabled = true;
+                )),
             }
         }) {
-            fatal(&error);
-            return;
+            return report(error);
         }
         {
             let mut model = self.model.lock().unwrap();
@@ -397,19 +369,11 @@ impl App {
         self.refresh();
     }
 
-    pub(super) unsafe fn save_dialog(&mut self) {
-        let Some(dialog) = &self.dialog else {
-            return;
-        };
+    pub(super) fn save_dialog(&mut self) {
         // Read every control first; the change itself runs under the model lock.
-        let change: Box<dyn FnOnce(&mut config::Settings)> = match dialog.kind {
-            Kind::Alias(address) => {
-                let alias = control_text(dialog.input)
-                    .trim()
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(48)
-                    .collect::<String>();
+        let change: Box<dyn FnOnce(&mut config::Settings)> = match &self.dialog {
+            Some(Dialog::Nickname { view, address }) => {
+                let (address, alias) = (*address, nickname(&view.get_nickname()));
                 Box::new(move |settings| {
                     if let Some(peer) = settings
                         .peers
@@ -420,50 +384,103 @@ impl App {
                     }
                 })
             }
-            Kind::Settings => {
-                let threshold = control_text(dialog.input).trim().parse::<u8>();
-                let Ok(threshold @ MIN_LOW_THRESHOLD..=MAX_LOW_THRESHOLD) = threshold else {
-                    warn(dialog.hwnd, t("Enter a number from 5 to 50 for the low battery threshold."));
-                    let _ = SetFocus(Some(dialog.input));
+            Some(Dialog::Settings { view, choices }) => {
+                let Some(low_threshold) = threshold(&view.get_threshold()) else {
+                    view.set_problem(
+                        t("Enter a number from 5 to 50 for the low battery threshold.").into(),
+                    );
+                    view.invoke_focus_threshold();
                     return;
                 };
-                let notifications =
-                    checked(GetDlgItem(Some(dialog.hwnd), ALERTS as i32).unwrap_or_default());
-                let full_notifications =
-                    checked(GetDlgItem(Some(dialog.hwnd), FULL as i32).unwrap_or_default());
-                let check_updates =
-                    checked(GetDlgItem(Some(dialog.hwnd), UPDATES as i32).unwrap_or_default());
-                let tray = GetDlgItem(Some(dialog.hwnd), TRAY_ICON as i32).unwrap_or_default();
-                let index = send(tray, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0;
-                let tray_choice = (index >= 0)
-                    .then(|| send(tray, CB_GETITEMDATA, WPARAM(index as usize), LPARAM(0)).0);
-                let startup =
-                    checked(GetDlgItem(Some(dialog.hwnd), STARTUP as i32).unwrap_or_default());
-                if !self.preview
-                    && startup != startup_enabled()
-                    && let Err(error) = set_startup(startup)
-                {
-                    fatal(&error);
-                    return;
+                let startup = view.get_startup();
+                unsafe {
+                    if !self.preview
+                        && startup != startup_enabled()
+                        && let Err(error) = set_startup(startup)
+                    {
+                        return report(error);
+                    }
                 }
+                let notifications = view.get_low_alert();
+                let full_notifications = view.get_full_alert();
+                let check_updates = view.get_updates();
+                let tray = usize::try_from(view.get_tray_choice())
+                    .ok()
+                    .and_then(|row| choices.get(row).copied());
                 Box::new(move |settings| {
                     settings.notifications = notifications;
                     settings.full_notifications = full_notifications;
-                    settings.low_threshold = threshold;
+                    settings.low_threshold = low_threshold;
                     settings.check_updates = check_updates;
-                    if let Some(data) = tray_choice {
-                        settings.tray_lowest = data == TRAY_LOWEST;
-                        settings.tray_peer = (data > 0).then_some(data as u64);
+                    if let Some(tray) = tray {
+                        tray.apply(settings);
                     }
                 })
             }
-            Kind::Add => return,
+            _ => return,
         };
         if let Err(error) = self.change_settings(change) {
-            fatal(&error);
-            return;
+            return report(error);
         }
         self.close_dialog();
         self.refresh();
+    }
+
+    /// Removes the device the open confirmation asks about.
+    pub(super) fn forget(&mut self) {
+        let Some(Dialog::Remove { address, .. }) = &self.dialog else {
+            return;
+        };
+        let address = *address;
+        self.close_dialog();
+        if let Err(error) = self.change_settings(|settings| {
+            settings.peers.retain(|peer| peer.address != address);
+            if settings.tray_peer == Some(address) {
+                settings.tray_peer = None;
+            }
+        }) {
+            return report(error);
+        }
+        self.engine.stop(address);
+        self.model.lock().unwrap().peers.remove(&address);
+        self.refresh();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thresholds_outside_the_range_are_rejected() {
+        for (text, value) in [
+            ("5", Some(5)),
+            (" 50 ", Some(50)),
+            ("4", None),
+            ("51", None),
+            ("", None),
+            ("300", None),
+        ] {
+            assert_eq!(threshold(text), value, "{text}");
+        }
+    }
+
+    #[test]
+    fn nicknames_are_trimmed_and_limited() {
+        assert_eq!(nickname("  Work\u{7} phone \n"), "Work phone");
+        assert_eq!(nickname(&"가".repeat(60)).chars().count(), MAX_NICKNAME);
+    }
+
+    #[test]
+    fn tray_choices_round_trip_through_settings() {
+        let mut settings = config::Settings::default();
+        for choice in [
+            TrayChoice::Lowest,
+            TrayChoice::Device(7),
+            TrayChoice::Outline,
+        ] {
+            choice.apply(&mut settings);
+            assert_eq!(TrayChoice::current(&settings), choice);
+        }
     }
 }
